@@ -1,1 +1,16 @@
 # Sentinel
+
+Sentinel is a personal financial bodyguard and copilot: conversational, context-aware, proactive, and careful with sensitive money actions.
+
+## Apps
+
+- `apps/web`: TanStack Start product UI.
+- `apps/api`: Hono API boundary for webhooks, ingestion, risk, and agent tools.
+- `apps/agent`: Eve agent authored using the current `agent/` filesystem layout.
+
+## Packages
+
+- `packages/schemas`: Shared Zod 4 contracts.
+- `packages/db`: Supabase client helpers and generated database types home.
+- `packages/core`: Domain logic for risk, merchants, transactions, memory, and audit.
+- `packages/config`: Environment validation.

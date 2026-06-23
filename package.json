@@ -1,0 +1,30 @@
+{
+  "name": "sentinel",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev:web": "bun --cwd apps/web --bun run dev",
+    "dev:api": "bun --cwd apps/api run dev",
+    "dev:agent": "bun --cwd apps/agent run dev",
+    "check": "biome check .",
+    "format": "biome format --write .",
+    "typecheck": "bun run --workspaces typecheck",
+    "tunnel:api": "cloudflared tunnel --url http://localhost:8787",
+    "doctor:react": "react-doctor apps/web"
+  },
+  "dependencies": {
+    "zod": "latest"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "latest",
+    "cloudflared": "latest",
+    "react-doctor": "latest",
+    "supabase": "latest",
+    "typescript": "latest",
+    "vercel": "latest"
+  }
+}

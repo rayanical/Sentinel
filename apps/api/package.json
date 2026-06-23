@@ -1,0 +1,22 @@
+{
+  "name": "@sentinel/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run --hot src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@hono/zod-validator": "latest",
+    "@sentinel/core": "workspace:*",
+    "@sentinel/db": "workspace:*",
+    "@sentinel/schemas": "workspace:*",
+    "hono": "latest",
+    "zod": "latest"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/node": "latest",
+    "typescript": "latest"
+  }
+}

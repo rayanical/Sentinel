@@ -1,0 +1,25 @@
+{
+  "name": "@sentinel/agent",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "eve dev",
+    "build": "eve build",
+    "info": "eve info",
+    "eval": "eve eval",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@sentinel/config": "workspace:*",
+    "@sentinel/core": "workspace:*",
+    "@sentinel/db": "workspace:*",
+    "@sentinel/schemas": "workspace:*",
+    "@vercel/sandbox": "latest",
+    "eve": "latest",
+    "workflow": "latest",
+    "zod": "latest"
+  },
+  "devDependencies": {
+    "typescript": "latest"
+  }
+}

@@ -1,0 +1,1 @@
+-- Local seed data will live here once the initial schema is in place.

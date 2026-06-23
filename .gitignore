@@ -1,0 +1,13 @@
+node_modules
+bun.lockb
+.env
+.env.*
+!.env.example
+.DS_Store
+.eve
+.output
+**/.eve
+**/.output
+dist
+**/dist
+*.tsbuildinfo
