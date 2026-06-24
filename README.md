@@ -21,3 +21,6 @@ Sentinel is a personal financial bodyguard and copilot: conversational, context-
 - Composio is configured through `COMPOSIO_API_KEY` and the OpenAI Responses provider.
 - Live web research uses Tavily via `TAVILY_API_KEY` for auditable source discovery, extraction, and cited research.
 - Native OpenAI Responses web search remains a later fallback option for model-internal browsing, not the default evidence pipeline.
+- Telegram bot delivery uses grammY on the Hono API boundary.
+- Plaid bank connectivity uses the official Plaid SDK in `apps/api` and `react-plaid-link` in `apps/web`.
+- Supabase browser/server auth flows use `@supabase/ssr`.

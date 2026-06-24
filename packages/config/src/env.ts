@@ -8,6 +8,12 @@ const serverEnvSchema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   COMPOSIO_API_KEY: z.string().optional(),
   TAVILY_API_KEY: z.string().optional(),
+  PLAID_CLIENT_ID: z.string().optional(),
+  PLAID_SECRET: z.string().optional(),
+  PLAID_ENV: z
+    .enum(["sandbox", "development", "production"])
+    .default("sandbox"),
+  PLAID_WEBHOOK_SECRET: z.string().optional(),
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
 });
