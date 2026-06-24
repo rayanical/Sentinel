@@ -10,12 +10,16 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@composio/core": "^0.11.0",
+    "@composio/openai": "^0.9.3",
     "@sentinel/config": "workspace:*",
     "@sentinel/core": "workspace:*",
     "@sentinel/db": "workspace:*",
     "@sentinel/schemas": "workspace:*",
+    "@tavily/core": "^0.7.6",
     "@vercel/sandbox": "latest",
     "eve": "latest",
+    "openai": "^6.44.0",
     "workflow": "latest",
     "zod": "latest"
   }

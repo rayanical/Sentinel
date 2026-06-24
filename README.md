@@ -14,3 +14,10 @@ Sentinel is a personal financial bodyguard and copilot: conversational, context-
 - `packages/db`: Supabase client helpers and generated database types home.
 - `packages/core`: Domain logic for risk, merchants, transactions, memory, and audit.
 - `packages/config`: Environment validation.
+
+## Agent integrations
+
+- External app/tool integrations use Composio SDK sessions rather than Vercel Connect.
+- Composio is configured through `COMPOSIO_API_KEY` and the OpenAI Responses provider.
+- Live web research uses Tavily via `TAVILY_API_KEY` for auditable source discovery, extraction, and cited research.
+- Native OpenAI Responses web search remains a later fallback option for model-internal browsing, not the default evidence pipeline.
