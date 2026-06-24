@@ -24,7 +24,7 @@
     "cloudflared": "latest",
     "react-doctor": "latest",
     "supabase": "latest",
-    "typescript": "latest",
+    "typescript": "7.0.1-rc",
     "vercel": "latest"
   }
 }

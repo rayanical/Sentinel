@@ -12,7 +12,6 @@
     "zod": "latest"
   },
   "devDependencies": {
-    "@types/node": "latest",
-    "typescript": "latest"
+    "@types/node": "latest"
   }
 }

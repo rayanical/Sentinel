@@ -10,8 +10,5 @@
   },
   "dependencies": {
     "@sentinel/schemas": "workspace:*"
-  },
-  "devDependencies": {
-    "typescript": "latest"
   }
 }

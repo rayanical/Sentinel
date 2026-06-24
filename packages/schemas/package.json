@@ -10,8 +10,5 @@
   },
   "dependencies": {
     "zod": "latest"
-  },
-  "devDependencies": {
-    "typescript": "latest"
   }
 }

@@ -10,8 +10,5 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "latest"
-  },
-  "devDependencies": {
-    "typescript": "latest"
   }
 }
