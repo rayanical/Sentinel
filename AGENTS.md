@@ -24,6 +24,35 @@ Example tone:
 - Use structured schemas and typed boundaries for sensitive financial data.
 - Treat financial actions, memory writes, external messages, and account changes as approval-gated operations.
 
+## Codex Orchestration Model
+
+Use the main Sentinel thread as the orchestrator for planning, architecture decisions, interface contracts, review, and integration sequencing.
+
+Use separate Codex implementation threads for bounded slices only after the shared contract is clear. Name threads clearly, for example:
+
+- `Sentinel Thread 1 - Supabase Schema/RLS`
+- `Sentinel Thread 2 - Hono Plaid API`
+- `Sentinel Thread 3 - Web Auth + Plaid Link`
+- `Sentinel Thread 4 - Telegram + Agent Tool Loop`
+
+The orchestrator should:
+
+- create focused implementation threads with explicit scope and acceptance criteria
+- avoid doing implementation work that belongs to an active implementation thread
+- poll implementation threads with thread tools when active coordination is needed
+- steer implementation threads when they are blocked or drifting
+- review their results before starting dependent slices
+- merge or ask for fixes only after verification is clear
+
+Implementation threads should:
+
+- work in their assigned slice only
+- avoid broad architecture changes
+- avoid pushing unless explicitly asked
+- report commands run, files changed, verification results, and blockers
+
+Do not parallelize too early. For the first slice, define the schema/RLS contract before spinning up API, web, Telegram, or agent-loop implementation threads.
+
 ## Stack
 
 Runtime and workspace:

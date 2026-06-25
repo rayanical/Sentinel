@@ -6,12 +6,721 @@ export type Json =
   | { [key: string]: Json | undefined }
   | Json[];
 
-export interface Database {
+export type Database = {
   public: {
-    Tables: Record<string, never>;
-    Views: Record<string, never>;
-    Functions: Record<string, never>;
-    Enums: Record<string, never>;
-    CompositeTypes: Record<string, never>;
+    Tables: {
+      audit_logs: {
+        Row: {
+          action: string;
+          created_at: string;
+          entity_id: string | null;
+          entity_type: string | null;
+          id: string;
+          metadata: Json;
+          user_id: string | null;
+        };
+        Insert: {
+          action: string;
+          created_at?: string;
+          entity_id?: string | null;
+          entity_type?: string | null;
+          id?: string;
+          metadata?: Json;
+          user_id?: string | null;
+        };
+        Update: {
+          action?: string;
+          created_at?: string;
+          entity_id?: string | null;
+          entity_type?: string | null;
+          id?: string;
+          metadata?: Json;
+          user_id?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "audit_logs_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      conversation_messages: {
+        Row: {
+          content: string;
+          created_at: string;
+          id: string;
+          metadata: Json;
+          role: string;
+          thread_id: string;
+          user_id: string;
+        };
+        Insert: {
+          content: string;
+          created_at?: string;
+          id?: string;
+          metadata?: Json;
+          role: string;
+          thread_id: string;
+          user_id: string;
+        };
+        Update: {
+          content?: string;
+          created_at?: string;
+          id?: string;
+          metadata?: Json;
+          role?: string;
+          thread_id?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "conversation_messages_thread_id_fkey";
+            columns: ["thread_id"];
+            isOneToOne: false;
+            referencedRelation: "conversation_threads";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "conversation_messages_thread_user_fk";
+            columns: ["thread_id", "user_id"];
+            isOneToOne: false;
+            referencedRelation: "conversation_threads";
+            referencedColumns: ["id", "user_id"];
+          },
+          {
+            foreignKeyName: "conversation_messages_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      conversation_threads: {
+        Row: {
+          channel: string;
+          created_at: string;
+          external_id: string | null;
+          id: string;
+          last_message_at: string | null;
+          metadata: Json;
+          summary: string | null;
+          title: string | null;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          channel: string;
+          created_at?: string;
+          external_id?: string | null;
+          id?: string;
+          last_message_at?: string | null;
+          metadata?: Json;
+          summary?: string | null;
+          title?: string | null;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          channel?: string;
+          created_at?: string;
+          external_id?: string | null;
+          id?: string;
+          last_message_at?: string | null;
+          metadata?: Json;
+          summary?: string | null;
+          title?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "conversation_threads_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      investigations: {
+        Row: {
+          created_at: string;
+          id: string;
+          metadata: Json;
+          status: string;
+          summary: string | null;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          created_at?: string;
+          id?: string;
+          metadata?: Json;
+          status?: string;
+          summary?: string | null;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          id?: string;
+          metadata?: Json;
+          status?: string;
+          summary?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "investigations_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      memories: {
+        Row: {
+          content: string;
+          created_at: string;
+          id: string;
+          kind: string;
+          metadata: Json;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          content: string;
+          created_at?: string;
+          id?: string;
+          kind?: string;
+          metadata?: Json;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          content?: string;
+          created_at?: string;
+          id?: string;
+          kind?: string;
+          metadata?: Json;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "memories_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      plaid_accounts: {
+        Row: {
+          balances: Json;
+          created_at: string;
+          id: string;
+          iso_currency_code: string | null;
+          mask: string | null;
+          metadata: Json;
+          name: string;
+          official_name: string | null;
+          plaid_account_id: string;
+          plaid_item_id: string;
+          subtype: string | null;
+          type: string;
+          unofficial_currency_code: string | null;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          balances?: Json;
+          created_at?: string;
+          id?: string;
+          iso_currency_code?: string | null;
+          mask?: string | null;
+          metadata?: Json;
+          name: string;
+          official_name?: string | null;
+          plaid_account_id: string;
+          plaid_item_id: string;
+          subtype?: string | null;
+          type: string;
+          unofficial_currency_code?: string | null;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          balances?: Json;
+          created_at?: string;
+          id?: string;
+          iso_currency_code?: string | null;
+          mask?: string | null;
+          metadata?: Json;
+          name?: string;
+          official_name?: string | null;
+          plaid_account_id?: string;
+          plaid_item_id?: string;
+          subtype?: string | null;
+          type?: string;
+          unofficial_currency_code?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "plaid_accounts_item_user_fk";
+            columns: ["plaid_item_id", "user_id"];
+            isOneToOne: false;
+            referencedRelation: "plaid_items";
+            referencedColumns: ["id", "user_id"];
+          },
+          {
+            foreignKeyName: "plaid_accounts_plaid_item_id_fkey";
+            columns: ["plaid_item_id"];
+            isOneToOne: false;
+            referencedRelation: "plaid_items";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "plaid_accounts_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      plaid_item_secrets: {
+        Row: {
+          access_token: string;
+          created_at: string;
+          plaid_item_id: string;
+          updated_at: string;
+        };
+        Insert: {
+          access_token: string;
+          created_at?: string;
+          plaid_item_id: string;
+          updated_at?: string;
+        };
+        Update: {
+          access_token?: string;
+          created_at?: string;
+          plaid_item_id?: string;
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "plaid_item_secrets_plaid_item_id_fkey";
+            columns: ["plaid_item_id"];
+            isOneToOne: true;
+            referencedRelation: "plaid_items";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      plaid_items: {
+        Row: {
+          created_at: string;
+          id: string;
+          institution_id: string | null;
+          institution_name: string | null;
+          metadata: Json;
+          plaid_item_id: string;
+          status: string;
+          sync_cursor: string | null;
+          transactions_last_synced_at: string | null;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          created_at?: string;
+          id?: string;
+          institution_id?: string | null;
+          institution_name?: string | null;
+          metadata?: Json;
+          plaid_item_id: string;
+          status?: string;
+          sync_cursor?: string | null;
+          transactions_last_synced_at?: string | null;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          created_at?: string;
+          id?: string;
+          institution_id?: string | null;
+          institution_name?: string | null;
+          metadata?: Json;
+          plaid_item_id?: string;
+          status?: string;
+          sync_cursor?: string | null;
+          transactions_last_synced_at?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "plaid_items_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      profiles: {
+        Row: {
+          created_at: string;
+          display_name: string | null;
+          email: string | null;
+          id: string;
+          locale: string | null;
+          metadata: Json;
+          timezone: string | null;
+          updated_at: string;
+        };
+        Insert: {
+          created_at?: string;
+          display_name?: string | null;
+          email?: string | null;
+          id: string;
+          locale?: string | null;
+          metadata?: Json;
+          timezone?: string | null;
+          updated_at?: string;
+        };
+        Update: {
+          created_at?: string;
+          display_name?: string | null;
+          email?: string | null;
+          id?: string;
+          locale?: string | null;
+          metadata?: Json;
+          timezone?: string | null;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      telegram_links: {
+        Row: {
+          created_at: string;
+          first_name: string | null;
+          id: string;
+          last_name: string | null;
+          link_code_expires_at: string | null;
+          link_code_hash: string | null;
+          linked_at: string;
+          metadata: Json;
+          revoked_at: string | null;
+          telegram_chat_id: number | null;
+          telegram_user_id: number | null;
+          updated_at: string;
+          user_id: string;
+          username: string | null;
+        };
+        Insert: {
+          created_at?: string;
+          first_name?: string | null;
+          id?: string;
+          last_name?: string | null;
+          link_code_expires_at?: string | null;
+          link_code_hash?: string | null;
+          linked_at?: string;
+          metadata?: Json;
+          revoked_at?: string | null;
+          telegram_chat_id?: number | null;
+          telegram_user_id?: number | null;
+          updated_at?: string;
+          user_id: string;
+          username?: string | null;
+        };
+        Update: {
+          created_at?: string;
+          first_name?: string | null;
+          id?: string;
+          last_name?: string | null;
+          link_code_expires_at?: string | null;
+          link_code_hash?: string | null;
+          linked_at?: string;
+          metadata?: Json;
+          revoked_at?: string | null;
+          telegram_chat_id?: number | null;
+          telegram_user_id?: number | null;
+          updated_at?: string;
+          user_id?: string;
+          username?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "telegram_links_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      transactions: {
+        Row: {
+          amount: number;
+          authorized_date: string | null;
+          authorized_datetime: string | null;
+          category: string[];
+          created_at: string;
+          date: string;
+          datetime: string | null;
+          id: string;
+          iso_currency_code: string | null;
+          location: Json;
+          merchant_name: string | null;
+          metadata: Json;
+          name: string;
+          payment_channel: string | null;
+          pending: boolean;
+          personal_finance_category: Json;
+          plaid_account_id: string;
+          plaid_item_id: string;
+          plaid_transaction_id: string;
+          removed_at: string | null;
+          unofficial_currency_code: string | null;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          amount: number;
+          authorized_date?: string | null;
+          authorized_datetime?: string | null;
+          category?: string[];
+          created_at?: string;
+          date: string;
+          datetime?: string | null;
+          id?: string;
+          iso_currency_code?: string | null;
+          location?: Json;
+          merchant_name?: string | null;
+          metadata?: Json;
+          name: string;
+          payment_channel?: string | null;
+          pending?: boolean;
+          personal_finance_category?: Json;
+          plaid_account_id: string;
+          plaid_item_id: string;
+          plaid_transaction_id: string;
+          removed_at?: string | null;
+          unofficial_currency_code?: string | null;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: {
+          amount?: number;
+          authorized_date?: string | null;
+          authorized_datetime?: string | null;
+          category?: string[];
+          created_at?: string;
+          date?: string;
+          datetime?: string | null;
+          id?: string;
+          iso_currency_code?: string | null;
+          location?: Json;
+          merchant_name?: string | null;
+          metadata?: Json;
+          name?: string;
+          payment_channel?: string | null;
+          pending?: boolean;
+          personal_finance_category?: Json;
+          plaid_account_id?: string;
+          plaid_item_id?: string;
+          plaid_transaction_id?: string;
+          removed_at?: string | null;
+          unofficial_currency_code?: string | null;
+          updated_at?: string;
+          user_id?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "transactions_account_user_fk";
+            columns: ["plaid_account_id", "user_id"];
+            isOneToOne: false;
+            referencedRelation: "plaid_accounts";
+            referencedColumns: ["id", "user_id"];
+          },
+          {
+            foreignKeyName: "transactions_item_user_fk";
+            columns: ["plaid_item_id", "user_id"];
+            isOneToOne: false;
+            referencedRelation: "plaid_items";
+            referencedColumns: ["id", "user_id"];
+          },
+          {
+            foreignKeyName: "transactions_plaid_account_id_fkey";
+            columns: ["plaid_account_id"];
+            isOneToOne: false;
+            referencedRelation: "plaid_accounts";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "transactions_plaid_item_id_fkey";
+            columns: ["plaid_item_id"];
+            isOneToOne: false;
+            referencedRelation: "plaid_items";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "transactions_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+    };
+    Views: {
+      [_ in never]: never;
+    };
+    Functions: {
+      [_ in never]: never;
+    };
+    Enums: {
+      [_ in never]: never;
+    };
+    CompositeTypes: {
+      [_ in never]: never;
+    };
   };
+};
+
+type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">;
+
+type DefaultSchema = DatabaseWithoutInternals[Extract<
+  keyof Database,
+  "public"
+>];
+
+export type Tables<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals;
+  }
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
+    : never = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals;
 }
+  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
+      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
+      Row: infer R;
+    }
+    ? R
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])
+    ? (DefaultSchema["Tables"] &
+        DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
+        Row: infer R;
+      }
+      ? R
+      : never
+    : never;
+
+export type TablesInsert<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals;
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals;
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Insert: infer I;
+    }
+    ? I
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Insert: infer I;
+      }
+      ? I
+      : never
+    : never;
+
+export type TablesUpdate<
+  DefaultSchemaTableNameOrOptions extends
+    | keyof DefaultSchema["Tables"]
+    | { schema: keyof DatabaseWithoutInternals },
+  TableName extends DefaultSchemaTableNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals;
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    : never = never,
+> = DefaultSchemaTableNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals;
+}
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
+      Update: infer U;
+    }
+    ? U
+    : never
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
+    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
+        Update: infer U;
+      }
+      ? U
+      : never
+    : never;
+
+export type Enums<
+  DefaultSchemaEnumNameOrOptions extends
+    | keyof DefaultSchema["Enums"]
+    | { schema: keyof DatabaseWithoutInternals },
+  EnumName extends DefaultSchemaEnumNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals;
+  }
+    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
+    : never = never,
+> = DefaultSchemaEnumNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals;
+}
+  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
+  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
+    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
+    : never;
+
+export type CompositeTypes<
+  PublicCompositeTypeNameOrOptions extends
+    | keyof DefaultSchema["CompositeTypes"]
+    | { schema: keyof DatabaseWithoutInternals },
+  CompositeTypeName extends PublicCompositeTypeNameOrOptions extends {
+    schema: keyof DatabaseWithoutInternals;
+  }
+    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
+    : never = never,
+> = PublicCompositeTypeNameOrOptions extends {
+  schema: keyof DatabaseWithoutInternals;
+}
+  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
+  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
+    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+    : never;
+
+export const Constants = {
+  public: {
+    Enums: {},
+  },
+} as const;
