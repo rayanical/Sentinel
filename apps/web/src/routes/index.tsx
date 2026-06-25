@@ -19,8 +19,8 @@ function Home() {
         Your financial bodyguard, built like a sharp friend in your pocket.
       </h1>
       <p className="mt-4 max-w-2xl text-lg leading-8 text-muted-foreground">
-        The first version will focus on chat, alerts, user context, and safe
-        investigation handoffs between the web app, Hono API, Supabase, and Eve.
+        The first version will focus on onboarding, Plaid connection, alerts
+        review, and approval surfaces. Conversation happens in Telegram.
       </p>
       <div className="mt-8">
         <Button type="button">Start with onboarding</Button>
