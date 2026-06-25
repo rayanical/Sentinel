@@ -5,7 +5,7 @@ import { rateLimitMiddleware } from "./middleware/rate-limit";
 import { agentRoutes } from "./routes/agent";
 import { healthRoutes } from "./routes/health";
 import { plaidRoutes } from "./routes/plaid";
-import { telegramRoutes } from "./routes/telegram";
+import { telegramApiRoutes, telegramWebhookRoutes } from "./routes/telegram";
 import { transactionRoutes } from "./routes/transactions";
 import { userContextRoutes } from "./routes/user-context";
 import type { ApiEnv } from "./types";
@@ -21,7 +21,8 @@ app.route("/v1/plaid", plaidRoutes);
 app.route("/v1/transactions", transactionRoutes);
 app.route("/v1/user-context", userContextRoutes);
 app.route("/v1/agent", agentRoutes);
-app.route("/webhooks/telegram", telegramRoutes);
+app.route("/v1/telegram", telegramApiRoutes);
+app.route("/webhooks/telegram", telegramWebhookRoutes);
 
 if (import.meta.main) {
   const port = Number(process.env.PORT ?? 8787);

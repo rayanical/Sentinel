@@ -418,7 +418,7 @@ export type Database = {
           last_name: string | null;
           link_code_expires_at: string | null;
           link_code_hash: string | null;
-          linked_at: string;
+          linked_at: string | null;
           metadata: Json;
           revoked_at: string | null;
           telegram_chat_id: number | null;
@@ -434,7 +434,7 @@ export type Database = {
           last_name?: string | null;
           link_code_expires_at?: string | null;
           link_code_hash?: string | null;
-          linked_at?: string;
+          linked_at?: string | null;
           metadata?: Json;
           revoked_at?: string | null;
           telegram_chat_id?: number | null;
@@ -450,7 +450,7 @@ export type Database = {
           last_name?: string | null;
           link_code_expires_at?: string | null;
           link_code_hash?: string | null;
-          linked_at?: string;
+          linked_at?: string | null;
           metadata?: Json;
           revoked_at?: string | null;
           telegram_chat_id?: number | null;

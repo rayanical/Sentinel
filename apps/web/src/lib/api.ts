@@ -32,6 +32,12 @@ export type SyncPlaidResponse = {
   };
 };
 
+export type TelegramLinkCodeResponse = {
+  code: string;
+  expiresAt: string;
+  ok: true;
+};
+
 type ApiOptions = {
   body?: unknown;
   token: string;
@@ -56,6 +62,12 @@ export function exchangePlaidPublicToken(
 
 export function syncPlaidTransactions(token: string) {
   return postJson<SyncPlaidResponse>("/v1/plaid/sync", { token });
+}
+
+export function createTelegramLinkCode(token: string) {
+  return postJson<TelegramLinkCodeResponse>("/v1/telegram/link-code", {
+    token,
+  });
 }
 
 async function postJson<TResponse>(path: string, options: ApiOptions) {

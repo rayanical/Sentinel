@@ -8,6 +8,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   createPlaidLinkToken,
+  createTelegramLinkCode,
   exchangePlaidPublicToken,
   syncPlaidTransactions,
 } from "@/lib/api";
@@ -132,6 +133,12 @@ function BankSetup({
   const [message, setMessage] = useState<string | null>(null);
   const [pendingOpen, setPendingOpen] = useState(false);
   const [state, setState] = useState<RequestState>("idle");
+  const [telegramLinkCode, setTelegramLinkCode] = useState<{
+    code: string;
+    expiresAt: string;
+  } | null>(null);
+  const [telegramMessage, setTelegramMessage] = useState<string | null>(null);
+  const [telegramState, setTelegramState] = useState<RequestState>("idle");
 
   const handleSuccess = useCallback<PlaidLinkOnSuccess>(
     async (publicToken, metadata) => {
@@ -213,6 +220,25 @@ function BankSetup({
     }
   }
 
+  async function createTelegramCode() {
+    setTelegramState("loading");
+    setTelegramMessage("Creating Telegram link code...");
+
+    try {
+      const result = await createTelegramLinkCode(session.access_token);
+      setTelegramLinkCode({
+        code: result.code,
+        expiresAt: result.expiresAt,
+      });
+      setTelegramState("success");
+      setTelegramMessage("Send this code to the Sentinel Telegram bot.");
+    } catch (error) {
+      setTelegramLinkCode(null);
+      setTelegramState("error");
+      setTelegramMessage(getErrorMessage(error));
+    }
+  }
+
   return (
     <section className="mt-8 space-y-5">
       <p className="text-sm text-muted-foreground">
@@ -239,6 +265,28 @@ function BankSetup({
         </Button>
       </div>
       <Status state={state} text={message} />
+      <div className="space-y-3 border-t border-border pt-5">
+        <h2 className="text-lg font-medium">Telegram</h2>
+        <Button
+          disabled={telegramState === "loading"}
+          onClick={createTelegramCode}
+          type="button"
+          variant="secondary"
+        >
+          Create Telegram link code
+        </Button>
+        {telegramLinkCode ? (
+          <div className="rounded-md bg-muted p-3 text-sm">
+            <p className="font-mono text-xl font-semibold tracking-wide">
+              {telegramLinkCode.code}
+            </p>
+            <p className="mt-1 text-muted-foreground">
+              Expires {formatDateTime(telegramLinkCode.expiresAt)}
+            </p>
+          </div>
+        ) : null}
+        <Status state={telegramState} text={telegramMessage} />
+      </div>
     </section>
   );
 }
@@ -364,6 +412,19 @@ function getErrorMessage(error: unknown) {
   }
 
   return "Something went wrong. Please try again.";
+}
+
+function formatDateTime(value: string) {
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+
+  return new Intl.DateTimeFormat(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
 }
 
 type AuthSessionResult = {
