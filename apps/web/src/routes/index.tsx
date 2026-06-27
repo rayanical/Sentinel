@@ -374,9 +374,8 @@ function BankSetup({
                 {item.institutionName ?? "Plaid connection"}
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
-                {item.needsUpdate
-                  ? (item.itemErrorMessage ??
-                    "This connection needs attention.")
+                {item.itemErrorMessage
+                  ? item.itemErrorMessage
                   : item.transactionsLastSyncedAt
                     ? `Last synced ${formatDateTime(item.transactionsLastSyncedAt)}`
                     : "Connected. Waiting for the first transaction update."}
@@ -397,7 +396,9 @@ function BankSetup({
               </Button>
             ) : (
               <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">
-                Connected
+                {item.status === "error"
+                  ? "Temporarily unavailable"
+                  : "Connected"}
               </span>
             )}
           </div>

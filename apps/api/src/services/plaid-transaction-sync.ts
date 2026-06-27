@@ -113,6 +113,7 @@ export async function syncPlaidItem(
       itemId: item.id,
       lockToken,
     });
+    await clearTransientItemError(supabase, item.id);
     await writeAuditLog(supabase, {
       action: "plaid.transactions.synced",
       entity_id: item.id,
@@ -334,6 +335,27 @@ async function releaseSyncLease(
 
   if (error) {
     console.error("Failed to release Plaid sync lease", { itemId, error });
+  }
+}
+
+async function clearTransientItemError(
+  supabase: SupabaseServiceClient,
+  itemId: string,
+) {
+  const { error } = await supabase
+    .from("plaid_items")
+    .update({
+      item_error_at: null,
+      item_error_code: null,
+      item_error_message: null,
+      status: "active",
+    })
+    .eq("id", itemId)
+    .eq("status", "error")
+    .eq("needs_update", false);
+
+  if (error) {
+    throw error;
   }
 }
 
