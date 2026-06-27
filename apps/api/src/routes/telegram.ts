@@ -1,7 +1,12 @@
 import { createHash, randomInt, timingSafeEqual } from "node:crypto";
 import { parseServerEnv } from "@sentinel/config";
 import type { Json, TablesInsert } from "@sentinel/db";
-import { type TelegramUpdate, telegramUpdateSchema } from "@sentinel/schemas";
+import {
+  type AgentRespondResponse,
+  agentRespondRequestSchema,
+  type TelegramUpdate,
+  telegramUpdateSchema,
+} from "@sentinel/schemas";
 import { Hono } from "hono";
 import { respondToAgentMessage } from "../lib/agent-response";
 import { createSupabaseServiceClient } from "../lib/supabase";
@@ -145,15 +150,16 @@ export const telegramWebhookRoutes = new Hono<ApiEnv>().post("/", async (c) => {
   });
 
   const response = await respondToAgentMessage({
+    eveSessionState: getEveSessionState(thread.metadata),
     messageText: message.text,
-    threadId: thread.id,
-    userId: link.user_id,
   });
+
+  await saveEveSessionState(supabase, thread, response.eveSessionState);
 
   const assistantMessage = await insertConversationMessage(supabase, {
     content: response.reply,
     metadata: toJson({
-      ...response.metadata,
+      eveSessionId: response.eveSessionState.sessionId,
       telegramChatId: message.chat.id,
       telegramUpdateId: update.update_id,
     }),
@@ -424,7 +430,7 @@ async function getOrCreateTelegramThread(
       title: "Telegram",
       user_id: input.userId,
     })
-    .select("id, user_id")
+    .select("id, metadata, user_id")
     .single();
 
   if (!error) {
@@ -450,7 +456,7 @@ async function findTelegramThread(
 ) {
   const { data, error } = await supabase
     .from("conversation_threads")
-    .select("id, user_id")
+    .select("id, metadata, user_id")
     .eq("channel", "telegram")
     .eq("external_id", externalId)
     .maybeSingle();
@@ -503,6 +509,40 @@ async function touchThread(
       last_message_at: lastMessageAt,
     })
     .eq("id", threadId);
+
+  if (error) {
+    throw error;
+  }
+}
+
+function getEveSessionState(metadata: Json) {
+  if (!metadata || Array.isArray(metadata) || typeof metadata !== "object") {
+    return undefined;
+  }
+
+  const parsed = agentRespondRequestSchema.shape.eveSessionState.safeParse(
+    metadata.eveSessionState,
+  );
+  return parsed.success ? parsed.data : undefined;
+}
+
+async function saveEveSessionState(
+  supabase: SupabaseServiceClient,
+  thread: { id: string; metadata: Json },
+  eveSessionState: AgentRespondResponse["eveSessionState"],
+) {
+  const metadata =
+    thread.metadata &&
+    !Array.isArray(thread.metadata) &&
+    typeof thread.metadata === "object"
+      ? thread.metadata
+      : {};
+  const { error } = await supabase
+    .from("conversation_threads")
+    .update({
+      metadata: toJson({ ...metadata, eveSessionState }),
+    })
+    .eq("id", thread.id);
 
   if (error) {
     throw error;

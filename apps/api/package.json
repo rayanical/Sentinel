@@ -15,6 +15,7 @@
     "@sentinel/db": "workspace:*",
     "@sentinel/schemas": "workspace:*",
     "@supabase/supabase-js": "latest",
+    "eve": "0.13.4",
     "grammy": "^1.44.0",
     "hono": "latest",
     "jose": "^6.2.3",

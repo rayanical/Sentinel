@@ -4,7 +4,6 @@ import {
   SandboxItemFireWebhookRequestWebhookCodeEnum,
   WebhookType,
 } from "plaid";
-import { respondToAgentMessage } from "../src/lib/agent-response";
 import { createPlaidClient } from "../src/lib/plaid";
 import { createSupabaseServiceClient } from "../src/lib/supabase";
 import {
@@ -97,22 +96,9 @@ try {
     throw new Error("Replaying sync created a duplicate transaction.");
   }
 
-  const agentResponse = await respondToAgentMessage({
-    messageText: "show my latest transactions",
-    threadId: crypto.randomUUID(),
-    userId,
-  });
-
-  if (!agentResponse.metadata.transactions?.length) {
-    throw new Error(
-      "The Telegram-facing responder did not read the Plaid charge.",
-    );
-  }
-
   console.log(
     JSON.stringify({
       accountCount: connection.accountCount,
-      agentReadPlaidTransaction: true,
       dynamicTransactionsPersisted: beforeReplay,
       initialSyncCompleted: connection.initialSync !== null,
       manualReplayDeduplicated: true,

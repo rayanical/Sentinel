@@ -6,6 +6,7 @@ const serverEnvSchema = z.object({
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
   DATABASE_URL: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
+  EVE_AGENT_URL: z.string().url().default("http://127.0.0.1:3000"),
   COMPOSIO_API_KEY: z.string().optional(),
   TAVILY_API_KEY: z.string().optional(),
   PLAID_CLIENT_ID: z.string().optional(),
