@@ -13,8 +13,10 @@ const serverEnvSchema = z.object({
   PLAID_ENV: z
     .enum(["sandbox", "development", "production"])
     .default("sandbox"),
-  PLAID_WEBHOOK_SECRET: z.string().optional(),
+  PLAID_WEBHOOK_URL: z.string().url().optional(),
+  PLAID_WEBHOOK_PROCESSOR_TOKEN: z.string().min(32).optional(),
   TELEGRAM_BOT_TOKEN: z.string().optional(),
+  TELEGRAM_DEFAULT_CHAT_ID: z.string().optional(),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
 });
 

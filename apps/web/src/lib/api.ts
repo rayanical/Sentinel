@@ -1,10 +1,9 @@
+import {
+  plaidItemsResponseSchema,
+  plaidLinkTokenResponseSchema,
+  plaidSyncResponseSchema,
+} from "@sentinel/schemas";
 import { webEnv } from "@/lib/env";
-
-export type LinkTokenResponse = {
-  expiration: string;
-  linkToken: string;
-  requestId: string;
-};
 
 export type ExchangePublicTokenInput = {
   institution?: {
@@ -22,16 +21,6 @@ export type ExchangePublicTokenResponse = {
   requestId: string;
 };
 
-export type SyncPlaidResponse = {
-  ok: true;
-  synced: {
-    added: number;
-    items: number;
-    modified: number;
-    removed: number;
-  };
-};
-
 export type TelegramLinkCodeResponse = {
   code: string;
   expiresAt: string;
@@ -44,7 +33,16 @@ type ApiOptions = {
 };
 
 export function createPlaidLinkToken(token: string) {
-  return postJson<LinkTokenResponse>("/v1/plaid/link-token", { token });
+  return postJson("/v1/plaid/link-token", { token }).then((payload) =>
+    plaidLinkTokenResponseSchema.parse(payload),
+  );
+}
+
+export function createPlaidUpdateLinkToken(token: string, itemId: string) {
+  return postJson("/v1/plaid/link-token/update", {
+    body: { itemId },
+    token,
+  }).then((payload) => plaidLinkTokenResponseSchema.parse(payload));
 }
 
 export function exchangePlaidPublicToken(
@@ -61,7 +59,22 @@ export function exchangePlaidPublicToken(
 }
 
 export function syncPlaidTransactions(token: string) {
-  return postJson<SyncPlaidResponse>("/v1/plaid/sync", { token });
+  return postJson("/v1/plaid/sync", { token }).then((payload) =>
+    plaidSyncResponseSchema.parse(payload),
+  );
+}
+
+export function listPlaidItems(token: string) {
+  return getJson("/v1/plaid/items", token).then((payload) =>
+    plaidItemsResponseSchema.parse(payload),
+  );
+}
+
+export function confirmPlaidItemRecovery(token: string, itemId: string) {
+  return postJson<{ ok: true; recovered: boolean }>("/v1/plaid/items/recover", {
+    body: { itemId },
+    token,
+  });
 }
 
 export function createTelegramLinkCode(token: string) {
@@ -70,7 +83,10 @@ export function createTelegramLinkCode(token: string) {
   });
 }
 
-async function postJson<TResponse>(path: string, options: ApiOptions) {
+async function postJson<TResponse = unknown>(
+  path: string,
+  options: ApiOptions,
+) {
   const response = await fetch(`${webEnv.apiUrl}${path}`, {
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
     headers: {
@@ -87,6 +103,19 @@ async function postJson<TResponse>(path: string, options: ApiOptions) {
   }
 
   return payload as TResponse;
+}
+
+async function getJson(path: string, token: string) {
+  const response = await fetch(`${webEnv.apiUrl}${path}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  const payload = await readJson(response);
+
+  if (!response.ok) {
+    throw new Error(getApiErrorMessage(payload, response.status));
+  }
+
+  return payload;
 }
 
 async function readJson(response: Response) {
@@ -107,19 +136,19 @@ function getApiErrorMessage(payload: unknown, status: number) {
   if (
     payload &&
     typeof payload === "object" &&
-    "error" in payload &&
-    typeof payload.error === "string"
+    "message" in payload &&
+    typeof payload.message === "string"
   ) {
-    return payload.error;
+    return payload.message;
   }
 
   if (
     payload &&
     typeof payload === "object" &&
-    "message" in payload &&
-    typeof payload.message === "string"
+    "error" in payload &&
+    typeof payload.error === "string"
   ) {
-    return payload.message;
+    return payload.error;
   }
 
   return `Request failed with status ${status}.`;

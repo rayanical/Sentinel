@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "bun run --hot src/index.ts",
+    "harness:plaid-sandbox": "bun run scripts/plaid-sandbox-harness.ts",
+    "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

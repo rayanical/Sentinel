@@ -1,3 +1,4 @@
+import type { PlaidItemHealth } from "@sentinel/schemas";
 import { createFileRoute } from "@tanstack/react-router";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -7,9 +8,12 @@ import {
 } from "react-plaid-link";
 import { Button } from "@/components/ui/button";
 import {
+  confirmPlaidItemRecovery,
   createPlaidLinkToken,
+  createPlaidUpdateLinkToken,
   createTelegramLinkCode,
   exchangePlaidPublicToken,
+  listPlaidItems,
   syncPlaidTransactions,
 } from "@/lib/api";
 import { hasSupabaseBrowserConfig } from "@/lib/env";
@@ -129,6 +133,13 @@ function BankSetup({
   session: AuthSession;
   signOut: () => Promise<void>;
 }>) {
+  const [items, setItems] = useState<PlaidItemHealth[]>([]);
+  const [itemsMessage, setItemsMessage] = useState<string | null>(null);
+  const [itemsState, setItemsState] = useState<RequestState>("loading");
+  const [linkAction, setLinkAction] = useState<{
+    itemId?: string;
+    mode: "connect" | "update";
+  } | null>(null);
   const [linkToken, setLinkToken] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [pendingOpen, setPendingOpen] = useState(false);
@@ -140,13 +151,52 @@ function BankSetup({
   const [telegramMessage, setTelegramMessage] = useState<string | null>(null);
   const [telegramState, setTelegramState] = useState<RequestState>("idle");
 
+  const refreshItems = useCallback(async () => {
+    setItemsState("loading");
+
+    try {
+      const result = await listPlaidItems(session.access_token);
+      setItems(result.items);
+      setItemsMessage(null);
+      setItemsState("success");
+    } catch (error) {
+      setItemsMessage(getErrorMessage(error));
+      setItemsState("error");
+    }
+  }, [session.access_token]);
+
+  useEffect(() => {
+    void refreshItems();
+  }, [refreshItems]);
+
   const handleSuccess = useCallback<PlaidLinkOnSuccess>(
     async (publicToken, metadata) => {
       setPendingOpen(false);
       setState("loading");
-      setMessage("Saving bank connection...");
+      setMessage(
+        linkAction?.mode === "update"
+          ? "Checking the repaired connection..."
+          : "Saving bank connection...",
+      );
 
       try {
+        if (linkAction?.mode === "update" && linkAction.itemId) {
+          const result = await confirmPlaidItemRecovery(
+            session.access_token,
+            linkAction.itemId,
+          );
+
+          setState(result.recovered ? "success" : "error");
+          setMessage(
+            result.recovered
+              ? "Bank connection restored and transactions synced."
+              : "Plaid still reports a problem with this connection.",
+          );
+          setLinkAction(null);
+          await refreshItems();
+          return;
+        }
+
         const result = await exchangePlaidPublicToken(session.access_token, {
           institution: metadata.institution
             ? {
@@ -159,16 +209,19 @@ function BankSetup({
 
         setState("success");
         setMessage(`Connected ${result.accountCount} Plaid account(s).`);
+        setLinkAction(null);
+        await refreshItems();
       } catch (error) {
         setState("error");
         setMessage(getErrorMessage(error));
       }
     },
-    [session.access_token],
+    [linkAction, refreshItems, session.access_token],
   );
 
   const handleExit = useCallback<PlaidLinkOnExit>((error) => {
     setPendingOpen(false);
+    setLinkAction(null);
 
     if (error) {
       setState("error");
@@ -194,11 +247,33 @@ function BankSetup({
 
     try {
       const response = await createPlaidLinkToken(session.access_token);
+      setLinkAction({ mode: "connect" });
       setLinkToken(response.linkToken);
       setPendingOpen(true);
       setMessage("Opening Plaid Link...");
     } catch (error) {
       setPendingOpen(false);
+      setState("error");
+      setMessage(getErrorMessage(error));
+    }
+  }
+
+  async function reconnectItem(itemId: string) {
+    setState("loading");
+    setMessage("Requesting a secure reconnect session...");
+
+    try {
+      const response = await createPlaidUpdateLinkToken(
+        session.access_token,
+        itemId,
+      );
+      setLinkAction({ itemId, mode: "update" });
+      setLinkToken(response.linkToken);
+      setPendingOpen(true);
+      setMessage("Opening Plaid Link...");
+    } catch (error) {
+      setPendingOpen(false);
+      setLinkAction(null);
       setState("error");
       setMessage(getErrorMessage(error));
     }
@@ -212,8 +287,9 @@ function BankSetup({
       const result = await syncPlaidTransactions(session.access_token);
       setState("success");
       setMessage(
-        `Synced ${result.synced.items} item(s): ${result.synced.added} added, ${result.synced.modified} modified, ${result.synced.removed} removed.`,
+        `Synced ${result.synced.items} item(s): ${result.synced.added} added, ${result.synced.modified} modified, ${result.synced.removed} removed${result.synced.skipped ? `, ${result.synced.skipped} already syncing` : ""}.`,
       );
+      await refreshItems();
     } catch (error) {
       setState("error");
       setMessage(getErrorMessage(error));
@@ -265,6 +341,69 @@ function BankSetup({
         </Button>
       </div>
       <Status state={state} text={message} />
+      <div className="space-y-3 border-t border-border pt-5">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="text-lg font-medium">Bank connections</h2>
+          <Button
+            disabled={itemsState === "loading"}
+            onClick={() => void refreshItems()}
+            size="sm"
+            type="button"
+            variant="ghost"
+          >
+            Refresh
+          </Button>
+        </div>
+        {itemsState === "loading" && items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Loading connections...
+          </p>
+        ) : null}
+        {itemsState !== "loading" && items.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            No bank connections yet.
+          </p>
+        ) : null}
+        {items.map((item) => (
+          <div
+            className="flex flex-wrap items-start justify-between gap-4 rounded-md border border-border p-4"
+            key={item.id}
+          >
+            <div className="min-w-0 flex-1">
+              <p className="font-medium">
+                {item.institutionName ?? "Plaid connection"}
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {item.needsUpdate
+                  ? (item.itemErrorMessage ??
+                    "This connection needs attention.")
+                  : item.transactionsLastSyncedAt
+                    ? `Last synced ${formatDateTime(item.transactionsLastSyncedAt)}`
+                    : "Connected. Waiting for the first transaction update."}
+              </p>
+            </div>
+            {item.needsUpdate ? (
+              <Button
+                disabled={state === "loading"}
+                onClick={() =>
+                  void (item.status === "revoked"
+                    ? connectBank()
+                    : reconnectItem(item.id))
+                }
+                size="sm"
+                type="button"
+              >
+                {item.status === "revoked" ? "Connect again" : "Reconnect"}
+              </Button>
+            ) : (
+              <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">
+                Connected
+              </span>
+            )}
+          </div>
+        ))}
+        <Status state={itemsState} text={itemsMessage} />
+      </div>
       <div className="space-y-3 border-t border-border pt-5">
         <h2 className="text-lg font-medium">Telegram</h2>
         <Button

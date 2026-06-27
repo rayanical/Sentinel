@@ -333,10 +333,17 @@ export type Database = {
           id: string;
           institution_id: string | null;
           institution_name: string | null;
+          item_error_at: string | null;
+          item_error_code: string | null;
+          item_error_message: string | null;
+          last_webhook_at: string | null;
           metadata: Json;
+          needs_update: boolean;
           plaid_item_id: string;
           status: string;
           sync_cursor: string | null;
+          sync_lock_expires_at: string | null;
+          sync_lock_token: string | null;
           transactions_last_synced_at: string | null;
           updated_at: string;
           user_id: string;
@@ -346,10 +353,17 @@ export type Database = {
           id?: string;
           institution_id?: string | null;
           institution_name?: string | null;
+          item_error_at?: string | null;
+          item_error_code?: string | null;
+          item_error_message?: string | null;
+          last_webhook_at?: string | null;
           metadata?: Json;
+          needs_update?: boolean;
           plaid_item_id: string;
           status?: string;
           sync_cursor?: string | null;
+          sync_lock_expires_at?: string | null;
+          sync_lock_token?: string | null;
           transactions_last_synced_at?: string | null;
           updated_at?: string;
           user_id: string;
@@ -359,10 +373,17 @@ export type Database = {
           id?: string;
           institution_id?: string | null;
           institution_name?: string | null;
+          item_error_at?: string | null;
+          item_error_code?: string | null;
+          item_error_message?: string | null;
+          last_webhook_at?: string | null;
           metadata?: Json;
+          needs_update?: boolean;
           plaid_item_id?: string;
           status?: string;
           sync_cursor?: string | null;
+          sync_lock_expires_at?: string | null;
+          sync_lock_token?: string | null;
           transactions_last_synced_at?: string | null;
           updated_at?: string;
           user_id?: string;
@@ -373,6 +394,74 @@ export type Database = {
             columns: ["user_id"];
             isOneToOne: false;
             referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      plaid_webhook_events: {
+        Row: {
+          attempts: number;
+          available_at: string;
+          body_sha256: string;
+          created_at: string;
+          event_key: string;
+          external_item_id: string | null;
+          id: string;
+          last_error: string | null;
+          lock_token: string | null;
+          locked_at: string | null;
+          payload: Json;
+          plaid_item_id: string | null;
+          processed_at: string | null;
+          status: string;
+          updated_at: string;
+          webhook_code: string;
+          webhook_type: string;
+        };
+        Insert: {
+          attempts?: number;
+          available_at?: string;
+          body_sha256: string;
+          created_at?: string;
+          event_key: string;
+          external_item_id?: string | null;
+          id?: string;
+          last_error?: string | null;
+          lock_token?: string | null;
+          locked_at?: string | null;
+          payload: Json;
+          plaid_item_id?: string | null;
+          processed_at?: string | null;
+          status?: string;
+          updated_at?: string;
+          webhook_code: string;
+          webhook_type: string;
+        };
+        Update: {
+          attempts?: number;
+          available_at?: string;
+          body_sha256?: string;
+          created_at?: string;
+          event_key?: string;
+          external_item_id?: string | null;
+          id?: string;
+          last_error?: string | null;
+          lock_token?: string | null;
+          locked_at?: string | null;
+          payload?: Json;
+          plaid_item_id?: string | null;
+          processed_at?: string | null;
+          status?: string;
+          updated_at?: string;
+          webhook_code?: string;
+          webhook_type?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: "plaid_webhook_events_plaid_item_id_fkey";
+            columns: ["plaid_item_id"];
+            isOneToOne: false;
+            referencedRelation: "plaid_items";
             referencedColumns: ["id"];
           },
         ];
@@ -588,7 +677,19 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
-      [_ in never]: never;
+      acquire_plaid_sync_lock: {
+        Args: {
+          p_item_id: string;
+          p_lock_expires_at: string;
+          p_lock_token: string;
+        };
+        Returns: {
+          id: string;
+          plaid_item_id: string;
+          sync_cursor: string | null;
+          user_id: string;
+        }[];
+      };
     };
     Enums: {
       [_ in never]: never;

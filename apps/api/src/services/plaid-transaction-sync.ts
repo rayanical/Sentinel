@@ -1,0 +1,589 @@
+import { randomUUID } from "node:crypto";
+import type { Json, TablesInsert, TablesUpdate } from "@sentinel/db";
+import type { PlaidApi } from "plaid";
+import { createPlaidClient } from "../lib/plaid";
+import { createSupabaseServiceClient } from "../lib/supabase";
+
+const SYNC_LOCK_SECONDS = 300;
+const MAX_PAGINATION_RESTARTS = 3;
+
+type SupabaseServiceClient = ReturnType<typeof createSupabaseServiceClient>;
+
+type PlaidAccount = {
+  account_id: string;
+  balances?: unknown;
+  iso_currency_code?: string | null;
+  mask?: string | null;
+  name: string;
+  official_name?: string | null;
+  subtype?: string | null;
+  type: string;
+  unofficial_currency_code?: string | null;
+};
+
+type PlaidTransaction = {
+  account_id: string;
+  amount: number;
+  authorized_date?: string | null;
+  authorized_datetime?: string | null;
+  category?: string[] | null;
+  date: string;
+  datetime?: string | null;
+  iso_currency_code?: string | null;
+  location?: unknown;
+  merchant_name?: string | null;
+  name: string;
+  payment_channel?: string | null;
+  payment_meta?: unknown;
+  pending?: boolean | null;
+  pending_transaction_id?: string | null;
+  personal_finance_category?: unknown;
+  transaction_code?: string | null;
+  transaction_id: string;
+  unofficial_currency_code?: string | null;
+  website?: string | null;
+};
+
+type PlaidRemovedTransaction = {
+  transaction_id: string;
+};
+
+export type PlaidSyncResult = {
+  added: number;
+  itemId: string;
+  modified: number;
+  removed: number;
+  requestIds: string[];
+};
+
+type PlaidSyncPage = {
+  accounts: PlaidAccount[];
+  added: PlaidTransaction[];
+  has_more: boolean;
+  modified: PlaidTransaction[];
+  next_cursor: string;
+  removed: PlaidRemovedTransaction[];
+  request_id: string;
+};
+
+export class PlaidSyncBusyError extends Error {
+  constructor(itemId: string) {
+    super(`Plaid Item ${itemId} is already being synced.`);
+    this.name = "PlaidSyncBusyError";
+  }
+}
+
+export async function syncPlaidItem(
+  itemId: string,
+  dependencies: {
+    plaid?: Pick<PlaidApi, "transactionsSync">;
+    supabase?: SupabaseServiceClient;
+  } = {},
+): Promise<PlaidSyncResult> {
+  const plaid = dependencies.plaid ?? createPlaidClient();
+  const supabase = dependencies.supabase ?? createSupabaseServiceClient();
+  const lockToken = randomUUID();
+  const item = await acquireSyncLease(supabase, itemId, lockToken);
+
+  if (!item) {
+    throw new PlaidSyncBusyError(itemId);
+  }
+
+  try {
+    const accessToken = await getAccessToken(supabase, item.id);
+    const reconciliation = await reconcilePlaidTransactionPages({
+      accessToken,
+      initialCursor: item.sync_cursor ?? undefined,
+      persistPage: async (page) => {
+        await persistSyncPage(supabase, {
+          accounts: page.accounts,
+          added: page.added,
+          itemId: item.id,
+          modified: page.modified,
+          removed: page.removed,
+          userId: item.user_id,
+        });
+        await renewSyncLease(supabase, item.id, lockToken);
+      },
+      plaid,
+    });
+
+    await completeSyncLease(supabase, {
+      cursor: reconciliation.nextCursor,
+      itemId: item.id,
+      lockToken,
+    });
+    await writeAuditLog(supabase, {
+      action: "plaid.transactions.synced",
+      entity_id: item.id,
+      entity_type: "plaid_item",
+      metadata: toJson(reconciliation),
+      user_id: item.user_id,
+    });
+
+    return {
+      ...reconciliation.totals,
+      itemId: item.id,
+      requestIds: reconciliation.requestIds,
+    };
+  } catch (error) {
+    await recordSyncFailure(supabase, item, error);
+    throw error;
+  } finally {
+    await releaseSyncLease(supabase, item.id, lockToken);
+  }
+}
+
+export async function reconcilePlaidTransactionPages(input: {
+  accessToken: string;
+  initialCursor?: string;
+  persistPage: (page: PlaidSyncPage) => Promise<void>;
+  plaid: Pick<PlaidApi, "transactionsSync">;
+}) {
+  const requestIds: string[] = [];
+  let paginationRestarts = 0;
+
+  while (true) {
+    let cursor = input.initialCursor;
+    let hasMore = true;
+    const totals = { added: 0, modified: 0, removed: 0 };
+
+    try {
+      while (hasMore) {
+        const response = await input.plaid.transactionsSync({
+          access_token: input.accessToken,
+          count: 500,
+          cursor,
+        });
+        const page = response.data;
+
+        requestIds.push(page.request_id);
+        await input.persistPage(page);
+        totals.added += page.added.length;
+        totals.modified += page.modified.length;
+        totals.removed += page.removed.length;
+        cursor = page.next_cursor;
+        hasMore = page.has_more;
+      }
+
+      return {
+        nextCursor: cursor ?? null,
+        paginationRestarts,
+        requestIds,
+        totals,
+      };
+    } catch (error) {
+      if (
+        getPlaidErrorCode(error) ===
+          "TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION" &&
+        paginationRestarts < MAX_PAGINATION_RESTARTS
+      ) {
+        paginationRestarts += 1;
+        continue;
+      }
+
+      throw error;
+    }
+  }
+}
+
+export function getPlaidErrorCode(error: unknown) {
+  if (!error || typeof error !== "object") {
+    return null;
+  }
+
+  const directCode = "error_code" in error ? error.error_code : null;
+
+  if (typeof directCode === "string") {
+    return directCode;
+  }
+
+  if (
+    "response" in error &&
+    error.response &&
+    typeof error.response === "object"
+  ) {
+    const response = error.response;
+
+    if (
+      "data" in response &&
+      response.data &&
+      typeof response.data === "object"
+    ) {
+      const data = response.data;
+
+      if ("error_code" in data && typeof data.error_code === "string") {
+        return data.error_code;
+      }
+    }
+  }
+
+  return null;
+}
+
+export function getPlaidErrorMessage(error: unknown) {
+  if (!error || typeof error !== "object") {
+    return null;
+  }
+
+  if (
+    "response" in error &&
+    error.response &&
+    typeof error.response === "object" &&
+    "data" in error.response &&
+    error.response.data &&
+    typeof error.response.data === "object"
+  ) {
+    const data = error.response.data;
+
+    if ("display_message" in data && typeof data.display_message === "string") {
+      return data.display_message;
+    }
+
+    if ("error_message" in data && typeof data.error_message === "string") {
+      return data.error_message;
+    }
+  }
+
+  return null;
+}
+
+async function acquireSyncLease(
+  supabase: SupabaseServiceClient,
+  itemId: string,
+  lockToken: string,
+) {
+  const expiresAt = new Date(
+    Date.now() + SYNC_LOCK_SECONDS * 1000,
+  ).toISOString();
+  const { data, error } = await supabase.rpc("acquire_plaid_sync_lock", {
+    p_item_id: itemId,
+    p_lock_expires_at: expiresAt,
+    p_lock_token: lockToken,
+  });
+
+  if (error) {
+    throw error;
+  }
+
+  return data[0] ?? null;
+}
+
+async function completeSyncLease(
+  supabase: SupabaseServiceClient,
+  input: { cursor: string | null; itemId: string; lockToken: string },
+) {
+  const { data, error } = await supabase
+    .from("plaid_items")
+    .update({
+      sync_cursor: input.cursor,
+      sync_lock_expires_at: null,
+      sync_lock_token: null,
+      transactions_last_synced_at: new Date().toISOString(),
+    })
+    .eq("id", input.itemId)
+    .eq("sync_lock_token", input.lockToken)
+    .select("id")
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!data) {
+    throw new Error(`Lost Plaid sync lease for Item ${input.itemId}.`);
+  }
+}
+
+async function renewSyncLease(
+  supabase: SupabaseServiceClient,
+  itemId: string,
+  lockToken: string,
+) {
+  const { data, error } = await supabase
+    .from("plaid_items")
+    .update({
+      sync_lock_expires_at: new Date(
+        Date.now() + SYNC_LOCK_SECONDS * 1000,
+      ).toISOString(),
+    })
+    .eq("id", itemId)
+    .eq("sync_lock_token", lockToken)
+    .select("id")
+    .maybeSingle();
+
+  if (error) {
+    throw error;
+  }
+
+  if (!data) {
+    throw new Error(`Lost Plaid sync lease for Item ${itemId}.`);
+  }
+}
+
+async function releaseSyncLease(
+  supabase: SupabaseServiceClient,
+  itemId: string,
+  lockToken: string,
+) {
+  const { error } = await supabase
+    .from("plaid_items")
+    .update({ sync_lock_expires_at: null, sync_lock_token: null })
+    .eq("id", itemId)
+    .eq("sync_lock_token", lockToken);
+
+  if (error) {
+    console.error("Failed to release Plaid sync lease", { itemId, error });
+  }
+}
+
+async function getAccessToken(
+  supabase: SupabaseServiceClient,
+  plaidItemId: string,
+) {
+  const { data, error } = await supabase
+    .from("plaid_item_secrets")
+    .select("access_token")
+    .eq("plaid_item_id", plaidItemId)
+    .single();
+
+  if (error) {
+    throw error;
+  }
+
+  return data.access_token;
+}
+
+async function persistSyncPage(
+  supabase: SupabaseServiceClient,
+  input: {
+    accounts: PlaidAccount[];
+    added: PlaidTransaction[];
+    itemId: string;
+    modified: PlaidTransaction[];
+    removed: PlaidRemovedTransaction[];
+    userId: string;
+  },
+) {
+  await upsertPlaidAccounts(supabase, input.accounts, {
+    plaidItemId: input.itemId,
+    userId: input.userId,
+  });
+  const accountIds = await getPlaidAccountIds(supabase, {
+    plaidItemId: input.itemId,
+    userId: input.userId,
+  });
+
+  await upsertTransactions(supabase, input.added, {
+    accountIds,
+    plaidItemId: input.itemId,
+    userId: input.userId,
+  });
+  await upsertTransactions(supabase, input.modified, {
+    accountIds,
+    plaidItemId: input.itemId,
+    userId: input.userId,
+  });
+  await markRemovedTransactions(supabase, input.removed, input.userId);
+}
+
+function mapPlaidAccount(
+  account: PlaidAccount,
+  input: { plaidItemId: string; userId: string },
+): TablesInsert<"plaid_accounts"> {
+  return {
+    balances: toJson(account.balances),
+    iso_currency_code: account.iso_currency_code ?? null,
+    mask: account.mask ?? null,
+    name: account.name,
+    official_name: account.official_name ?? null,
+    plaid_account_id: account.account_id,
+    plaid_item_id: input.plaidItemId,
+    subtype: toNullableString(account.subtype),
+    type: account.type,
+    unofficial_currency_code: account.unofficial_currency_code ?? null,
+    user_id: input.userId,
+  };
+}
+
+export async function upsertPlaidAccounts(
+  supabase: SupabaseServiceClient,
+  accounts: PlaidAccount[],
+  input: { plaidItemId: string; userId: string },
+) {
+  if (accounts.length === 0) {
+    return 0;
+  }
+
+  const { error } = await supabase.from("plaid_accounts").upsert(
+    accounts.map((account) => mapPlaidAccount(account, input)),
+    {
+      onConflict: "plaid_account_id",
+    },
+  );
+
+  if (error) {
+    throw error;
+  }
+
+  return accounts.length;
+}
+
+async function getPlaidAccountIds(
+  supabase: SupabaseServiceClient,
+  input: { plaidItemId: string; userId: string },
+) {
+  const { data, error } = await supabase
+    .from("plaid_accounts")
+    .select("id, plaid_account_id")
+    .eq("plaid_item_id", input.plaidItemId)
+    .eq("user_id", input.userId);
+
+  if (error) {
+    throw error;
+  }
+
+  return new Map(data.map((account) => [account.plaid_account_id, account.id]));
+}
+
+function mapPlaidTransaction(
+  transaction: PlaidTransaction,
+  input: {
+    accountIds: Map<string, string>;
+    plaidItemId: string;
+    userId: string;
+  },
+): TablesInsert<"transactions"> | null {
+  const accountId = input.accountIds.get(transaction.account_id);
+
+  if (!accountId) {
+    return null;
+  }
+
+  return {
+    amount: transaction.amount,
+    authorized_date: transaction.authorized_date ?? null,
+    authorized_datetime: transaction.authorized_datetime ?? null,
+    category: transaction.category ?? [],
+    date: transaction.date,
+    datetime: transaction.datetime ?? null,
+    iso_currency_code: transaction.iso_currency_code ?? null,
+    location: toJson(transaction.location),
+    merchant_name: transaction.merchant_name ?? null,
+    metadata: toJson({
+      paymentMeta: transaction.payment_meta ?? {},
+      pendingTransactionId: transaction.pending_transaction_id ?? null,
+      transactionCode: transaction.transaction_code ?? null,
+      website: transaction.website ?? null,
+    }),
+    name: transaction.name,
+    payment_channel: transaction.payment_channel ?? null,
+    pending: transaction.pending ?? false,
+    personal_finance_category: toJson(transaction.personal_finance_category),
+    plaid_account_id: accountId,
+    plaid_item_id: input.plaidItemId,
+    plaid_transaction_id: transaction.transaction_id,
+    removed_at: null,
+    unofficial_currency_code: transaction.unofficial_currency_code ?? null,
+    user_id: input.userId,
+  };
+}
+
+async function upsertTransactions(
+  supabase: SupabaseServiceClient,
+  transactions: PlaidTransaction[],
+  input: {
+    accountIds: Map<string, string>;
+    plaidItemId: string;
+    userId: string;
+  },
+) {
+  const rows = transactions
+    .map((transaction) => mapPlaidTransaction(transaction, input))
+    .filter((transaction): transaction is TablesInsert<"transactions"> =>
+      Boolean(transaction),
+    );
+
+  if (rows.length === 0) {
+    return;
+  }
+
+  const { error } = await supabase.from("transactions").upsert(rows, {
+    onConflict: "plaid_transaction_id",
+  });
+
+  if (error) {
+    throw error;
+  }
+}
+
+async function markRemovedTransactions(
+  supabase: SupabaseServiceClient,
+  transactions: PlaidRemovedTransaction[],
+  userId: string,
+) {
+  const ids = transactions.map((transaction) => transaction.transaction_id);
+
+  if (ids.length === 0) {
+    return;
+  }
+
+  const { error } = await supabase
+    .from("transactions")
+    .update({ removed_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .in("plaid_transaction_id", ids);
+
+  if (error) {
+    throw error;
+  }
+}
+
+async function recordSyncFailure(
+  supabase: SupabaseServiceClient,
+  item: { id: string; user_id: string },
+  error: unknown,
+) {
+  const errorCode = getPlaidErrorCode(error);
+  const message = error instanceof Error ? error.message : "Unknown sync error";
+  const itemUpdate: TablesUpdate<"plaid_items"> = {};
+
+  if (errorCode === "ITEM_LOGIN_REQUIRED") {
+    itemUpdate.item_error_at = new Date().toISOString();
+    itemUpdate.item_error_code = errorCode;
+    itemUpdate.item_error_message = message;
+    itemUpdate.needs_update = true;
+    itemUpdate.status = "error";
+  }
+
+  if (Object.keys(itemUpdate).length > 0) {
+    await supabase.from("plaid_items").update(itemUpdate).eq("id", item.id);
+  }
+
+  await writeAuditLog(supabase, {
+    action: "plaid.transactions.sync_failed",
+    entity_id: item.id,
+    entity_type: "plaid_item",
+    metadata: toJson({ errorCode, message }),
+    user_id: item.user_id,
+  });
+}
+
+async function writeAuditLog(
+  supabase: SupabaseServiceClient,
+  log: TablesInsert<"audit_logs">,
+) {
+  const { error } = await supabase.from("audit_logs").insert(log);
+
+  if (error) {
+    throw error;
+  }
+}
+
+function toJson(value: unknown): Json {
+  return JSON.parse(JSON.stringify(value ?? {})) as Json;
+}
+
+function toNullableString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}

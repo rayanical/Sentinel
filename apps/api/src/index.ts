@@ -5,9 +5,18 @@ import { rateLimitMiddleware } from "./middleware/rate-limit";
 import { agentRoutes } from "./routes/agent";
 import { healthRoutes } from "./routes/health";
 import { plaidRoutes } from "./routes/plaid";
+import {
+  plaidWebhookProcessorRoutes,
+  plaidWebhookRoutes,
+} from "./routes/plaid-webhooks";
 import { telegramApiRoutes, telegramWebhookRoutes } from "./routes/telegram";
 import { transactionRoutes } from "./routes/transactions";
 import { userContextRoutes } from "./routes/user-context";
+import {
+  getPlaidErrorCode,
+  getPlaidErrorMessage,
+} from "./services/plaid-transaction-sync";
+import { drainPlaidWebhookEvents } from "./services/plaid-webhooks";
 import type { ApiEnv } from "./types";
 
 export const app = new Hono<ApiEnv>();
@@ -23,6 +32,29 @@ app.route("/v1/user-context", userContextRoutes);
 app.route("/v1/agent", agentRoutes);
 app.route("/v1/telegram", telegramApiRoutes);
 app.route("/webhooks/telegram", telegramWebhookRoutes);
+app.route("/webhooks/plaid", plaidWebhookRoutes);
+app.route("/internal/plaid/webhooks/process", plaidWebhookProcessorRoutes);
+
+app.onError((error, c) => {
+  const plaidErrorCode = getPlaidErrorCode(error);
+
+  console.error("API request failed", { error, path: c.req.path });
+
+  if (plaidErrorCode) {
+    return c.json(
+      {
+        error: "plaid_request_failed",
+        message:
+          getPlaidErrorMessage(error) ??
+          "Plaid could not complete the request.",
+        plaidErrorCode,
+      },
+      502,
+    );
+  }
+
+  return c.json({ error: "internal_server_error" }, 500);
+});
 
 if (import.meta.main) {
   const port = Number(process.env.PORT ?? 8787);
@@ -30,5 +62,11 @@ if (import.meta.main) {
     port,
     fetch: app.fetch,
   });
+  const drainTimer = setInterval(() => {
+    void drainPlaidWebhookEvents().catch((error) => {
+      console.error("Scheduled Plaid webhook drain failed", { error });
+    });
+  }, 60_000);
+  drainTimer.unref();
   console.log(`sentinel-api listening on http://localhost:${port}`);
 }
