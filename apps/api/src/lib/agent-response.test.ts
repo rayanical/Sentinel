@@ -59,13 +59,14 @@ describe("respondToAgentMessage", () => {
     });
 
     const first = await respondToAgentMessage(
-      { messageText: "Hello" },
+      { messageText: "Hello", userId: "00000000-0000-4000-8000-000000000001" },
       fake.client,
     );
     const second = await respondToAgentMessage(
       {
         eveSessionState: first.eveSessionState,
         messageText: "Hello again",
+        userId: "00000000-0000-4000-8000-000000000001",
       },
       fake.client,
     );
@@ -96,7 +97,13 @@ describe("respondToAgentMessage", () => {
     });
 
     await expect(
-      respondToAgentMessage({ messageText: "Hello" }, fake.client),
+      respondToAgentMessage(
+        {
+          messageText: "Hello",
+          userId: "00000000-0000-4000-8000-000000000001",
+        },
+        fake.client,
+      ),
     ).rejects.toThrow("Eve could not generate a Telegram response");
   });
 
@@ -108,7 +115,13 @@ describe("respondToAgentMessage", () => {
     });
 
     try {
-      await respondToAgentMessage({ messageText: "Hello" }, fake.client);
+      await respondToAgentMessage(
+        {
+          messageText: "Hello",
+          userId: "00000000-0000-4000-8000-000000000001",
+        },
+        fake.client,
+      );
       throw new Error("Expected responder to throw");
     } catch (error) {
       expect(error).toBeInstanceOf(Error);

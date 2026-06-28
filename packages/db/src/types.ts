@@ -690,6 +690,13 @@ export type Database = {
           user_id: string;
         }[];
       };
+      query_transactions_private: {
+        Args: {
+          p_query: Json;
+          p_user_id: string;
+        };
+        Returns: Json;
+      };
     };
     Enums: {
       [_ in never]: never;

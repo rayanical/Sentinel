@@ -7,6 +7,8 @@ const serverEnvSchema = z.object({
   DATABASE_URL: z.string().optional(),
   OPENAI_API_KEY: z.string().optional(),
   EVE_AGENT_URL: z.string().url().default("http://127.0.0.1:3000"),
+  SENTINEL_AGENT_AUTH_SECRET: z.string().min(32).optional(),
+  SENTINEL_API_URL: z.string().url().default("http://127.0.0.1:8787"),
   COMPOSIO_API_KEY: z.string().optional(),
   TAVILY_API_KEY: z.string().optional(),
   PLAID_CLIENT_ID: z.string().optional(),
@@ -21,6 +23,6 @@ const serverEnvSchema = z.object({
   TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
 });
 
-export function parseServerEnv(env: NodeJS.ProcessEnv) {
+export function parseServerEnv(env: Record<string, string | undefined>) {
   return serverEnvSchema.parse(env);
 }

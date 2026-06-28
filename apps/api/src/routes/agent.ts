@@ -14,7 +14,10 @@ export const agentRoutes = new Hono<ApiEnv>()
   })
   .post("/respond", async (c) => {
     const body = agentRespondRequestSchema.parse(await c.req.json());
-    const response = await respondToAgentMessage(body);
+    const response = await respondToAgentMessage({
+      ...body,
+      userId: c.get("userId"),
+    });
 
     return c.json(agentRespondResponseSchema.parse(response));
   });

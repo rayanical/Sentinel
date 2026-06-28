@@ -17,6 +17,10 @@ const LINK_CODE_LENGTH = 6;
 const LINK_CODE_TTL_MINUTES = 15;
 const LINK_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const LINK_CODE_PATTERN = /[A-HJ-NP-Z2-9]{3}[-\s]?[A-HJ-NP-Z2-9]{3}/i;
+const PRIVATE_CHAT_REQUIRED_REPLY =
+  "For your privacy, message me directly to link Sentinel or discuss your finances.";
+const AGENT_UNAVAILABLE_REPLY =
+  "I'm having trouble checking that right now. Nothing changed.";
 
 type SupabaseServiceClient = ReturnType<typeof createSupabaseServiceClient>;
 type TelegramMessage = NonNullable<TelegramUpdate["message"]>;
@@ -71,6 +75,20 @@ export const telegramWebhookRoutes = new Hono<ApiEnv>().post("/", async (c) => {
     return c.json({
       ok: true,
       status: "ignored",
+      updateId: update.update_id,
+    });
+  }
+
+  if (message.chat.type !== "private") {
+    const replySent = await sendTelegramMessage(
+      message.chat.id,
+      PRIVATE_CHAT_REQUIRED_REPLY,
+    ).catch(() => false);
+
+    return c.json({
+      ok: true,
+      replySent,
+      status: "private_chat_required",
       updateId: update.update_id,
     });
   }
@@ -149,10 +167,39 @@ export const telegramWebhookRoutes = new Hono<ApiEnv>().post("/", async (c) => {
     user_id: link.user_id,
   });
 
-  const response = await respondToAgentMessage({
-    eveSessionState: getEveSessionState(thread.metadata),
-    messageText: message.text,
-  });
+  let response: AgentRespondResponse;
+  try {
+    response = await respondToAgentMessage({
+      eveSessionState: getEveSessionState(thread.metadata),
+      messageText: message.text,
+      userId: link.user_id,
+    });
+  } catch {
+    const replySent = await sendTelegramMessage(
+      message.chat.id,
+      AGENT_UNAVAILABLE_REPLY,
+    ).catch(() => false);
+
+    await writeAuditLog(supabase, {
+      action: "agent.response.failed",
+      entity_id: thread.id,
+      entity_type: "conversation_thread",
+      metadata: toJson({
+        failure: "agent_unavailable",
+        fallbackReplySent: replySent,
+        telegramChatId: message.chat.id,
+        telegramUpdateId: update.update_id,
+      }),
+      user_id: link.user_id,
+    }).catch(() => undefined);
+
+    return c.json({
+      ok: true,
+      replySent,
+      status: "agent_unavailable",
+      updateId: update.update_id,
+    });
+  }
 
   await saveEveSessionState(supabase, thread, response.eveSessionState);
 
