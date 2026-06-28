@@ -16,5 +16,179 @@ export const transactionSchema = z.object({
 
 export const transactionCreateSchema = transactionSchema.omit({ id: true });
 
+export const transactionDatePresetSchema = z.enum([
+  "today",
+  "yesterday",
+  "this_week",
+  "last_week",
+  "this_month",
+  "last_month",
+  "last_30_days",
+  "this_year",
+]);
+
+const explicitDateRangeSchema = z
+  .object({
+    preset: z.never().optional(),
+    from: z.iso.date().optional(),
+    to: z.iso.date().optional(),
+  })
+  .refine((value) => value.from || value.to, "Provide from or to");
+
+export const transactionDateRangeSchema = z.union([
+  z.object({
+    preset: transactionDatePresetSchema,
+    from: z.never().optional(),
+    to: z.never().optional(),
+  }),
+  explicitDateRangeSchema,
+]);
+
+export const transactionQuerySchema = z
+  .object({
+    filters: z
+      .object({
+        accountIds: z.array(z.uuid()).max(20).optional(),
+        dateRange: transactionDateRangeSchema.optional(),
+        merchant: z.string().trim().min(1).max(100).optional(),
+        categories: z
+          .array(z.string().trim().min(1).max(80))
+          .max(20)
+          .optional(),
+        paymentChannels: z
+          .array(z.string().trim().min(1).max(40))
+          .max(10)
+          .optional(),
+        pending: z.boolean().optional(),
+        direction: z.enum(["inflow", "outflow"]).optional(),
+        amount: z
+          .object({
+            minimum: z.number().finite().nonnegative().optional(),
+            maximum: z.number().finite().nonnegative().optional(),
+          })
+          .refine(
+            (value) =>
+              value.minimum === undefined ||
+              value.maximum === undefined ||
+              value.minimum <= value.maximum,
+            "Minimum amount cannot exceed maximum amount",
+          )
+          .optional(),
+      })
+      .default({}),
+    operation: z.enum(["list", "aggregate"]),
+    aggregate: z
+      .object({
+        metrics: z
+          .array(z.enum(["total", "count", "average", "minimum", "maximum"]))
+          .min(1)
+          .max(5),
+        groupBy: z
+          .enum(["merchant", "category", "account", "day", "week", "month"])
+          .optional(),
+      })
+      .optional(),
+    sort: z
+      .object({
+        field: z.enum(["date", "amount"]),
+        direction: z.enum(["ascending", "descending"]),
+      })
+      .optional(),
+    limit: z.number().int().min(1).max(100).default(20),
+    cursor: z.string().min(1).max(1000).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.operation === "aggregate" && !value.aggregate) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Aggregate options are required",
+        path: ["aggregate"],
+      });
+    }
+    if (value.operation === "list" && value.aggregate) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Aggregate options are only valid for aggregate queries",
+        path: ["aggregate"],
+      });
+    }
+    if (value.operation === "aggregate" && value.cursor) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Cursors are only valid for list queries",
+        path: ["cursor"],
+      });
+    }
+  });
+
+const safeLocationSchema = z
+  .object({
+    city: z.string().optional(),
+    region: z.string().optional(),
+    country: z.string().optional(),
+  })
+  .optional();
+
+export const transactionQueryResultSchema = z.object({
+  summary: z.object({
+    humanLabel: z.string(),
+    dateRange: z.object({ from: z.iso.date(), to: z.iso.date() }).optional(),
+    currency: z.string().nullable(),
+  }),
+  records: z
+    .array(
+      z.object({
+        id: z.string(),
+        account: z.object({
+          id: z.string(),
+          name: z.string(),
+          mask: z.string().nullable(),
+        }),
+        merchant: z.string().nullable(),
+        name: z.string(),
+        amount: z.number().nonnegative(),
+        direction: z.enum(["inflow", "outflow"]),
+        currency: z.string().nullable(),
+        date: z.iso.date(),
+        datetime: z.string().datetime().nullable(),
+        pending: z.boolean(),
+        category: z.string(),
+        paymentChannel: z.string().nullable(),
+        location: safeLocationSchema,
+      }),
+    )
+    .optional(),
+  aggregates: z
+    .array(
+      z.object({
+        account: z
+          .object({
+            id: z.string(),
+            name: z.string(),
+            mask: z.string().nullable(),
+          })
+          .nullable()
+          .optional(),
+        currency: z.string(),
+        group: z.string().nullable(),
+        total: z.number().optional(),
+        count: z.number().int().nonnegative().optional(),
+        average: z.number().optional(),
+        minimum: z.number().optional(),
+        maximum: z.number().optional(),
+      }),
+    )
+    .optional(),
+  page: z.object({
+    returned: z.number().int().nonnegative(),
+    hasMore: z.boolean(),
+    nextCursor: z.string().optional(),
+  }),
+});
+
 export type Transaction = z.infer<typeof transactionSchema>;
 export type TransactionCreate = z.infer<typeof transactionCreateSchema>;
+export type TransactionQuery = z.infer<typeof transactionQuerySchema>;
+export type TransactionQueryResult = z.infer<
+  typeof transactionQueryResultSchema
+>;

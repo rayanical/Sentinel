@@ -152,6 +152,7 @@ export const telegramWebhookRoutes = new Hono<ApiEnv>().post("/", async (c) => {
   const response = await respondToAgentMessage({
     eveSessionState: getEveSessionState(thread.metadata),
     messageText: message.text,
+    userId: link.user_id,
   });
 
   await saveEveSessionState(supabase, thread, response.eveSessionState);

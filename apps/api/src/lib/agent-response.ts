@@ -1,4 +1,5 @@
 import { parseServerEnv } from "@sentinel/config";
+import { signAgentToken } from "@sentinel/core";
 import type {
   AgentRespondRequest,
   AgentRespondResponse,
@@ -14,6 +15,7 @@ interface EveTurnResult {
 }
 
 type EveSessionState = NonNullable<AgentRespondRequest["eveSessionState"]>;
+type AgentTurnInput = AgentRespondRequest & { userId: string };
 
 export interface EveClient {
   session(state?: EveSessionState): {
@@ -24,17 +26,29 @@ export interface EveClient {
   };
 }
 
-function createEveClient(): EveClient {
+async function createEveClient(userId: string): Promise<EveClient> {
   const env = parseServerEnv(process.env);
-  return new Client({ host: env.EVE_AGENT_URL });
+  if (!env.SENTINEL_AGENT_AUTH_SECRET)
+    throw new Error("SENTINEL_AGENT_AUTH_SECRET is required");
+  const token = await signAgentToken(
+    { audience: "sentinel-eve", issuer: "sentinel-api", userId },
+    env.SENTINEL_AGENT_AUTH_SECRET,
+  );
+  return new Client({
+    auth: { bearer: token },
+    host: env.EVE_AGENT_URL,
+    preserveCompletedSessions: true,
+    redirect: "error",
+  });
 }
 
 export async function respondToAgentMessage(
-  input: AgentRespondRequest,
-  client: EveClient = createEveClient(),
+  input: AgentTurnInput,
+  client?: EveClient,
 ): Promise<AgentRespondResponse> {
   try {
-    const session = client.session(input.eveSessionState);
+    const eveClient = client ?? (await createEveClient(input.userId));
+    const session = eveClient.session(input.eveSessionState);
     const response = await session.send({
       message: input.messageText,
       signal: AbortSignal.timeout(EVE_RESPONSE_TIMEOUT_MS),
