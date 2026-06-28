@@ -5,6 +5,29 @@ import {
   transactionQuerySchema,
 } from "@sentinel/schemas";
 import { defineTool } from "eve/tools";
+import { z } from "zod";
+
+interface EveSessionAuth {
+  authenticator: string;
+  issuer?: string;
+  principalType: string;
+  subject?: string;
+}
+
+export function getAuthenticatedUserId(
+  auth: EveSessionAuth | null | undefined,
+) {
+  const subject = z.uuid().safeParse(auth?.subject);
+  if (
+    !subject.success ||
+    auth?.authenticator !== "jwt-hmac" ||
+    auth.issuer !== "sentinel-api" ||
+    auth.principalType !== "service"
+  ) {
+    throw new Error("An authenticated user is required to query transactions");
+  }
+  return subject.data;
+}
 
 export default defineTool({
   description:
@@ -12,12 +35,7 @@ export default defineTool({
   inputSchema: transactionQuerySchema,
   outputSchema: transactionQueryResultSchema,
   async execute(input, ctx) {
-    const userId = ctx.session.auth.current?.principalId;
-    if (!userId || ctx.session.auth.current?.principalType !== "user") {
-      throw new Error(
-        "An authenticated user is required to query transactions",
-      );
-    }
+    const userId = getAuthenticatedUserId(ctx.session.auth.current);
     const runtimeEnv =
       (globalThis as { process?: { env: Record<string, string | undefined> } })
         .process?.env ?? {};

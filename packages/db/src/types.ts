@@ -690,6 +690,22 @@ export type Database = {
           user_id: string;
         }[];
       };
+      claim_telegram_link: {
+        Args: {
+          p_code_hash: string;
+          p_first_name: string | null;
+          p_last_name: string | null;
+          p_metadata: Json;
+          p_now: string;
+          p_telegram_chat_id: number;
+          p_telegram_user_id: number | null;
+          p_username: string | null;
+        };
+        Returns: {
+          id: string;
+          user_id: string;
+        }[];
+      };
       query_transactions_private: {
         Args: {
           p_query: Json;

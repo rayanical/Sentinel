@@ -11,6 +11,8 @@
       "!**/.eve",
       "!.output",
       "!**/.output",
+      "!.workflow-data",
+      "!**/.workflow-data",
       "!dist",
       "!**/dist",
       "!**/routeTree.gen.ts"

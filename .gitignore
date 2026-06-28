@@ -8,6 +8,8 @@ bun.lockb
 .output
 **/.eve
 **/.output
+.workflow-data
+**/.workflow-data
 dist
 **/dist
 *.tsbuildinfo

@@ -73,7 +73,17 @@ describe("internal transaction query route", () => {
     const testHarness = harness(result);
     const response = await testHarness.app.request("/query", {
       body: JSON.stringify({
-        filters: {},
+        cursor: "private-cursor-value",
+        filters: {
+          accountIds: ["00000000-0000-4000-8000-000000000010"],
+          amount: { maximum: 900, minimum: 25 },
+          categories: ["PRIVATE_CATEGORY"],
+          dateRange: { from: "2026-05-01", to: "2026-05-31" },
+          direction: "outflow",
+          merchant: "Private Merchant",
+          paymentChannels: ["private-channel"],
+          pending: false,
+        },
         limit: 20,
         operation: "list",
         userId: "attacker-selected-user",
@@ -94,6 +104,33 @@ describe("internal transaction query route", () => {
     ]);
     expect(testHarness.auditLogs.every((log) => log.user_id === userId)).toBe(
       true,
+    );
+    const started = testHarness.auditLogs.find(
+      (log) => log.action === "agent.tool.query_transactions.started",
+    );
+    expect(started?.metadata).toEqual({
+      query: {
+        accountCount: 1,
+        aggregate: null,
+        filterKeys: [
+          "accountIds",
+          "amount",
+          "categories",
+          "dateRange",
+          "direction",
+          "merchant",
+          "paymentChannels",
+          "pending",
+        ],
+        hasCursor: true,
+        limit: 20,
+        operation: "list",
+        sort: null,
+      },
+      sessionId: "eve-session-success",
+    });
+    expect(JSON.stringify(started)).not.toMatch(
+      /00000000-0000-4000-8000-000000000010|private-cursor-value|Private Merchant|PRIVATE_CATEGORY|private-channel|2026-05-01|2026-05-31|900|25/,
     );
   });
 
@@ -120,7 +157,19 @@ describe("internal transaction query route", () => {
       new Error("database unavailable with secret row data"),
     );
     const response = await testHarness.app.request("/query", {
-      body: JSON.stringify({ filters: {}, operation: "list" }),
+      body: JSON.stringify({
+        aggregate: { metrics: ["total", "count"], groupBy: "merchant" },
+        filters: {
+          accountIds: ["00000000-0000-4000-8000-000000000020"],
+          amount: { minimum: 777 },
+          categories: ["FAILURE_CATEGORY"],
+          dateRange: { preset: "last_month" },
+          merchant: "Failure Merchant",
+          paymentChannels: ["failure-channel"],
+        },
+        operation: "aggregate",
+        sort: { direction: "descending", field: "amount" },
+      }),
       headers: {
         Authorization: await authorization(userId),
         "Content-Type": "application/json",
@@ -140,6 +189,30 @@ describe("internal transaction query route", () => {
     ]);
     expect(JSON.stringify(testHarness.auditLogs)).not.toContain(
       "secret row data",
+    );
+    const failed = testHarness.auditLogs.find(
+      (log) => log.action === "agent.tool.query_transactions.failed",
+    );
+    expect(failed?.metadata).toMatchObject({
+      query: {
+        accountCount: 1,
+        aggregate: { metrics: ["total", "count"], groupBy: "merchant" },
+        filterKeys: [
+          "accountIds",
+          "amount",
+          "categories",
+          "dateRange",
+          "merchant",
+          "paymentChannels",
+        ],
+        hasCursor: false,
+        limit: 20,
+        operation: "aggregate",
+        sort: { direction: "descending", field: "amount" },
+      },
+    });
+    expect(JSON.stringify(failed)).not.toMatch(
+      /00000000-0000-4000-8000-000000000020|Failure Merchant|FAILURE_CATEGORY|failure-channel|last_month|777/,
     );
   });
 

@@ -353,51 +353,24 @@ async function linkTelegramChat(
 ) {
   const codeHash = hashLinkCode(input.code);
   const now = new Date().toISOString();
+  const { data, error } = await supabase.rpc("claim_telegram_link", {
+    p_code_hash: codeHash,
+    p_first_name: input.message.from?.first_name ?? null,
+    p_last_name: input.message.from?.last_name ?? null,
+    p_metadata: toJson({
+      telegramChatType: input.message.chat.type,
+      telegramUpdateId: input.updateId,
+    }),
+    p_now: now,
+    p_telegram_chat_id: input.message.chat.id,
+    p_telegram_user_id: input.message.from?.id ?? null,
+    p_username: input.message.from?.username ?? null,
+  });
 
-  const { data: link, error } = await supabase
-    .from("telegram_links")
-    .select("id, user_id")
-    .eq("link_code_hash", codeHash)
-    .gt("link_code_expires_at", now)
-    .is("revoked_at", null)
-    .maybeSingle();
+  if (error) throw error;
 
-  if (error) {
-    throw error;
-  }
-
-  if (!link) {
-    return null;
-  }
-
-  const { data: updatedLink, error: updateError } = await supabase
-    .from("telegram_links")
-    .update({
-      first_name: input.message.from?.first_name ?? null,
-      last_name: input.message.from?.last_name ?? null,
-      link_code_expires_at: null,
-      link_code_hash: null,
-      linked_at: now,
-      metadata: toJson({
-        telegramChatType: input.message.chat.type,
-        telegramUpdateId: input.updateId,
-      }),
-      telegram_chat_id: input.message.chat.id,
-      telegram_user_id: input.message.from?.id ?? null,
-      username: input.message.from?.username ?? null,
-    })
-    .eq("id", link.id)
-    .eq("link_code_hash", codeHash)
-    .select("id, user_id")
-    .single();
-
-  if (updateError) {
-    if (isUniqueViolation(updateError)) {
-      return null;
-    }
-
-    throw updateError;
-  }
+  const updatedLink = data[0];
+  if (!updatedLink) return null;
 
   await writeAuditLog(supabase, {
     action: "telegram.linked",

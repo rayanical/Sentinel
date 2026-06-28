@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { cors } from "hono/cors";
 import { auditMiddleware } from "./middleware/audit";
 import { authMiddleware } from "./middleware/auth";
 import { rateLimitMiddleware } from "./middleware/rate-limit";
@@ -23,6 +24,15 @@ import type { ApiEnv } from "./types";
 export const app = new Hono<ApiEnv>();
 
 app.use("*", auditMiddleware);
+app.use(
+  "/v1/*",
+  cors({
+    allowHeaders: ["Authorization", "Content-Type"],
+    allowMethods: ["GET", "POST", "OPTIONS"],
+    maxAge: 600,
+    origin: ["http://localhost:3000", "http://127.0.0.1:3000"],
+  }),
+);
 app.use("/v1/*", rateLimitMiddleware);
 app.use("/v1/*", authMiddleware);
 

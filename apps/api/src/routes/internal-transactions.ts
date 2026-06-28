@@ -153,14 +153,22 @@ const transactionRateLimiter = createTransactionRateLimiter();
 export const internalTransactionRoutes = createInternalTransactionRoutes();
 
 function sanitizeQuery(query: ReturnType<typeof transactionQuerySchema.parse>) {
+  const filterKeys = Object.entries(query.filters)
+    .filter(([, value]) => value !== undefined)
+    .map(([key]) => key)
+    .sort();
+
   return {
-    filters: {
-      ...query.filters,
-      merchant: query.filters.merchant ? "[provided]" : undefined,
-    },
     operation: query.operation,
-    aggregate: query.aggregate,
-    sort: query.sort,
+    filterKeys,
+    accountCount: query.filters.accountIds?.length ?? 0,
+    aggregate: query.aggregate
+      ? {
+          metrics: query.aggregate.metrics,
+          groupBy: query.aggregate.groupBy,
+        }
+      : null,
+    sort: query.sort ?? null,
     limit: query.limit,
     hasCursor: Boolean(query.cursor),
   };
