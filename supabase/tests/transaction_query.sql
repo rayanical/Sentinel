@@ -1,5 +1,7 @@
 begin;
 
+select plan(1);
+
 insert into auth.users (id) values
   ('10000000-0000-4000-8000-000000000001'),
   ('10000000-0000-4000-8000-000000000002');
@@ -88,6 +90,14 @@ insert into public.transactions (
 ) values
   ('40000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'tie-1', 42, 'USD', '2026-06-20', 'Tie one', 'Tie Merchant'),
   ('40000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'tie-2', 42, 'USD', '2026-06-20', 'Tie two', 'Tie Merchant');
+
+insert into public.transactions (
+  id, user_id, plaid_item_id, plaid_account_id, plaid_transaction_id,
+  amount, iso_currency_code, date, name, merchant_name
+) values
+  ('41000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'grain-1', 100.0001, 'USD', '2026-06-03', 'Partial first week', 'Metric Grain'),
+  ('41000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'grain-2', 200.0001, 'USD', '2026-06-09', 'Full middle week', 'Metric Grain'),
+  ('41000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000001', '30000000-0000-4000-8000-000000000001', 'grain-3', 300.0001, 'USD', '2026-06-17', 'Partial final week', 'Metric Grain');
 
 do $$
 declare
@@ -278,7 +288,30 @@ begin
      or aggregates->'rows'->1->>'group' <> 'Grouped Merchant 002' then
     raise exception 'aggregate JSON sequence is not deterministic: %', aggregates->'rows';
   end if;
+
+  aggregates := public.query_transactions_private(
+    '10000000-0000-4000-8000-000000000001',
+    '{"operation":"aggregate","limit":20,"filters":{"merchant":"Metric Grain","from":"2026-06-03","to":"2026-06-17"},"aggregate":{"metrics":["total"],"timeGrain":"week"}}'
+  );
+  if jsonb_array_length(aggregates->'rows') <> 3
+     or aggregates->'rows'->0->>'group' <> '2026-06-15'
+     or aggregates->'rows'->2->>'group' <> '2026-06-01' then
+    raise exception 'partial calendar week buckets are incorrect: %', aggregates;
+  end if;
+
+  begin
+    perform public.query_transactions_private(
+      '10000000-0000-4000-8000-000000000001',
+      '{"operation":"aggregate","filters":{},"aggregate":{"metrics":["count"],"ratePer":"week"}}'
+    );
+    raise exception 'invalid rate query was accepted';
+  exception when sqlstate '22023' then
+    null;
+  end;
 end;
 $$;
+
+select pass('private transaction query invariants hold');
+select * from finish();
 
 rollback;

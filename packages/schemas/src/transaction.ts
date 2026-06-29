@@ -86,6 +86,8 @@ export const transactionQuerySchema = z
         groupBy: z
           .enum(["merchant", "category", "account", "day", "week", "month"])
           .optional(),
+        timeGrain: z.enum(["day", "week", "month"]).optional(),
+        ratePer: z.enum(["day", "week", "month"]).optional(),
       })
       .optional(),
     sort: z
@@ -118,6 +120,29 @@ export const transactionQuerySchema = z
         message: "Cursors are only valid for list queries",
         path: ["cursor"],
       });
+    }
+    if (value.aggregate?.groupBy && value.aggregate.timeGrain) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Use either groupBy or timeGrain, not both",
+        path: ["aggregate", "timeGrain"],
+      });
+    }
+    if (value.aggregate?.ratePer) {
+      if (!value.aggregate.metrics.includes("total")) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Rate normalization requires the total metric",
+          path: ["aggregate", "ratePer"],
+        });
+      }
+      if (value.aggregate.groupBy || value.aggregate.timeGrain) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Rate normalization cannot be combined with grouping",
+          path: ["aggregate", "ratePer"],
+        });
+      }
     }
   });
 
@@ -178,6 +203,26 @@ export const transactionQueryResultSchema = z.object({
         maximum: z.number().optional(),
       }),
     )
+    .optional(),
+  calculation: z
+    .object({
+      value: z.number().finite(),
+      unit: z.string(),
+      total: z.number().finite(),
+      period: z.object({
+        from: z.iso.date(),
+        to: z.iso.date(),
+        inclusiveDays: z.number().int().positive(),
+        timezone: z.string(),
+      }),
+      definition: z.object({
+        measure: z.literal("total"),
+        direction: z.enum(["inflow", "outflow", "all"]),
+        pendingIncluded: z.boolean(),
+        currency: z.string(),
+      }),
+      formula: z.string(),
+    })
     .optional(),
   page: z.object({
     returned: z.number().int().nonnegative(),

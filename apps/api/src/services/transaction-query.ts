@@ -111,11 +111,19 @@ export async function queryTransactions(input: {
         group: row.group,
       };
       for (const metric of query.aggregate?.metrics ?? [])
-        result[metric] = row[metric];
+        result[metric] = roundMoney(row[metric]);
       return result;
+    });
+    const calculation = buildCalculation({
+      aggregates,
+      dateRange,
+      query,
+      rawTotal: parsed.rows.length === 1 ? parsed.rows[0]?.total : undefined,
+      timezone,
     });
     return transactionQueryResultSchema.parse({
       aggregates,
+      ...(calculation ? { calculation } : {}),
       page: { hasMore, returned: aggregates.length },
       summary: {
         currency:
@@ -185,7 +193,12 @@ export async function queryTransactions(input: {
 function buildRpcQuery(query: TransactionQuery, dateRange?: ResolvedRange) {
   const { dateRange: _, ...filters } = query.filters;
   return {
-    aggregate: query.aggregate,
+    aggregate: query.aggregate
+      ? {
+          groupBy: query.aggregate.timeGrain ?? query.aggregate.groupBy,
+          metrics: query.aggregate.metrics,
+        }
+      : undefined,
     filters: { ...filters, from: dateRange?.from, to: dateRange?.to },
     limit: query.limit,
     operation: query.operation,
@@ -201,6 +214,47 @@ function buildRpcQuery(query: TransactionQuery, dateRange?: ResolvedRange) {
     operation: TransactionQuery["operation"];
     sort: NonNullable<TransactionQuery["sort"]>;
   };
+}
+
+function buildCalculation(input: {
+  aggregates: NonNullable<TransactionQueryResult["aggregates"]>;
+  dateRange?: ResolvedRange;
+  query: TransactionQuery;
+  rawTotal?: number;
+  timezone: string;
+}) {
+  const ratePer = input.query.aggregate?.ratePer;
+  if (!ratePer) return undefined;
+  if (!input.dateRange)
+    throw new Error("Rate normalization needs a date range");
+  if (input.aggregates.length !== 1 || !input.aggregates[0])
+    throw new Error("Rate normalization requires a single currency");
+  const aggregate = input.aggregates[0];
+  if (aggregate.total === undefined || input.rawTotal === undefined)
+    throw new Error("Rate normalization requires a total");
+
+  const inclusiveDays =
+    daysBetween(input.dateRange.from, input.dateRange.to) + 1;
+  const rateDays = { day: 1, week: 7, month: 30.436875 }[ratePer];
+  const total = roundMoney(aggregate.total);
+  const value = roundMoney((input.rawTotal / inclusiveDays) * rateDays);
+  return {
+    definition: {
+      currency: aggregate.currency,
+      direction: input.query.filters.direction ?? "all",
+      measure: "total" as const,
+      pendingIncluded: input.query.filters.pending !== false,
+    },
+    formula: `${total} / ${inclusiveDays} * ${rateDays}`,
+    period: { ...input.dateRange, inclusiveDays, timezone: input.timezone },
+    total,
+    unit: `${aggregate.currency}/${ratePer}`,
+    value,
+  };
+}
+
+function roundMoney(value: number) {
+  return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
 async function getTimezone(supabase: ServiceClient, userId: string) {

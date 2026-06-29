@@ -166,6 +166,8 @@ function sanitizeQuery(query: ReturnType<typeof transactionQuerySchema.parse>) {
       ? {
           metrics: query.aggregate.metrics,
           groupBy: query.aggregate.groupBy,
+          timeGrain: query.aggregate.timeGrain,
+          ratePer: query.aggregate.ratePer,
         }
       : null,
     sort: query.sort ?? null,

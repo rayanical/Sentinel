@@ -200,6 +200,124 @@ describe("queryTransactions RPC boundary", () => {
     expect(result.page).toEqual({ hasMore: true, returned: 100 });
   });
 
+  test("normalizes a precise trailing-30-day total to an exact weekly rate", async () => {
+    const fake = fakeSupabase(
+      [
+        {
+          rows: [
+            {
+              account: null,
+              average: 199.9256733333,
+              count: 30,
+              currency: "USD",
+              group: null,
+              maximum: 500,
+              minimum: 1,
+              total: 5997.7702,
+            },
+          ],
+        },
+      ],
+      "America/Los_Angeles",
+    );
+    const result = await queryTransactions({
+      cursorSecret,
+      now: new Date("2026-06-28T19:00:00Z"),
+      query: {
+        aggregate: { metrics: ["total"], ratePer: "week" },
+        filters: {
+          dateRange: { preset: "last_30_days" },
+          direction: "outflow",
+        },
+        limit: 20,
+        operation: "aggregate",
+      },
+      supabase: fake.client,
+      userId: userA,
+    });
+
+    expect(result.aggregates?.[0]?.total).toBe(5997.77);
+    expect(result.calculation).toEqual({
+      definition: {
+        currency: "USD",
+        direction: "outflow",
+        measure: "total",
+        pendingIncluded: true,
+      },
+      formula: "5997.77 / 30 * 7",
+      period: {
+        from: "2026-05-30",
+        inclusiveDays: 30,
+        timezone: "America/Los_Angeles",
+        to: "2026-06-28",
+      },
+      total: 5997.77,
+      unit: "USD/week",
+      value: 1399.48,
+    });
+  });
+
+  test("keeps calendar bucketing separate from rate normalization", async () => {
+    const fake = fakeSupabase([{ rows: [] }]);
+    await queryTransactions({
+      cursorSecret,
+      query: {
+        aggregate: { metrics: ["total"], timeGrain: "week" },
+        filters: { dateRange: { from: "2026-06-03", to: "2026-06-17" } },
+        limit: 20,
+        operation: "aggregate",
+      },
+      supabase: fake.client,
+      userId: userA,
+    });
+    expect(fake.rpcCalls[0]?.args.p_query).toMatchObject({
+      aggregate: { groupBy: "week", metrics: ["total"] },
+      filters: { from: "2026-06-03", to: "2026-06-17" },
+    });
+  });
+
+  test("rejects rate normalization across mixed currencies", async () => {
+    const fake = fakeSupabase([
+      {
+        rows: [
+          {
+            account: null,
+            average: 10,
+            count: 1,
+            currency: "USD",
+            group: null,
+            maximum: 10,
+            minimum: 10,
+            total: 10,
+          },
+          {
+            account: null,
+            average: 10,
+            count: 1,
+            currency: "EUR",
+            group: null,
+            maximum: 10,
+            minimum: 10,
+            total: 10,
+          },
+        ],
+      },
+    ]);
+    await expect(
+      queryTransactions({
+        cursorSecret,
+        query: {
+          aggregate: { metrics: ["total"], ratePer: "week" },
+          filters: {},
+          limit: 20,
+          operation: "aggregate",
+        },
+        supabase: fake.client,
+        userId: userA,
+      }),
+    ).rejects.toThrow("single currency");
+  });
+
   test("uses signed query-bound keysets for stable date and amount pagination", async () => {
     const firstLastId = "00000000-0000-4000-8000-000000000102";
     const fake = fakeSupabase([
