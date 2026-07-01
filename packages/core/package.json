@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@sentinel/schemas": "workspace:*"
+    "@sentinel/schemas": "workspace:*",
+    "zod": "latest"
   }
 }

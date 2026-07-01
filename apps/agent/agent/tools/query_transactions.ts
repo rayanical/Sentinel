@@ -1,33 +1,12 @@
 import { parseServerEnv } from "@sentinel/config";
-import { signAgentToken } from "@sentinel/core";
+import { getAuthenticatedUserId, signAgentToken } from "@sentinel/core";
 import {
   transactionQueryResultSchema,
   transactionQuerySchema,
 } from "@sentinel/schemas";
 import { defineTool } from "eve/tools";
-import { z } from "zod";
 
-interface EveSessionAuth {
-  authenticator: string;
-  issuer?: string;
-  principalType: string;
-  subject?: string;
-}
-
-export function getAuthenticatedUserId(
-  auth: EveSessionAuth | null | undefined,
-) {
-  const subject = z.uuid().safeParse(auth?.subject);
-  if (
-    !subject.success ||
-    auth?.authenticator !== "jwt-hmac" ||
-    auth.issuer !== "sentinel-api" ||
-    auth.principalType !== "service"
-  ) {
-    throw new Error("An authenticated user is required to query transactions");
-  }
-  return subject.data;
-}
+export { getAuthenticatedUserId } from "@sentinel/core";
 
 export default defineTool({
   description:

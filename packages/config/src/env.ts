@@ -10,6 +10,11 @@ const serverEnvSchema = z.object({
   SENTINEL_AGENT_AUTH_SECRET: z.string().min(32).optional(),
   SENTINEL_API_URL: z.string().url().default("http://127.0.0.1:8787"),
   COMPOSIO_API_KEY: z.string().optional(),
+  COMPOSIO_GOOGLE_CALENDAR_AUTH_CONFIG_ID: z.string().optional(),
+  COMPOSIO_GOOGLE_CALENDAR_CALLBACK_URL: z.string().url().optional(),
+  COMPOSIO_GOOGLE_CALENDAR_LIST_EVENTS_ACTION: z
+    .string()
+    .default("GOOGLECALENDAR_EVENTS_LIST"),
   TAVILY_API_KEY: z.string().optional(),
   PLAID_CLIENT_ID: z.string().optional(),
   PLAID_SECRET: z.string().optional(),

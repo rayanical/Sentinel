@@ -97,6 +97,7 @@
       "name": "@sentinel/core",
       "dependencies": {
         "@sentinel/schemas": "workspace:*",
+        "zod": "latest",
       },
     },
     "packages/db": {
