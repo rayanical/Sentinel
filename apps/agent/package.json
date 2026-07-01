@@ -11,8 +11,6 @@
   },
   "dependencies": {
     "@ai-sdk/openai": "latest",
-    "@composio/core": "^0.11.0",
-    "@composio/openai": "^0.9.3",
     "@sentinel/config": "workspace:*",
     "@sentinel/core": "workspace:*",
     "@sentinel/db": "workspace:*",

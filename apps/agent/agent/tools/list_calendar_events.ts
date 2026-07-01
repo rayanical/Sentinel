@@ -11,12 +11,7 @@ export default defineTool({
   inputSchema: listCalendarEventsInputSchema,
   outputSchema: listCalendarEventsOutputSchema,
   async execute(input, ctx) {
-    const output = await listCalendarEvents(input, ctx.session.auth.current);
-    console.info("Google Calendar events queried", {
-      count: output.events.length,
-      status: output.status,
-    });
-    return output;
+    return listCalendarEvents(input, ctx.session.auth.current, ctx.session.id);
   },
   toModelOutput(output) {
     return { type: "json", value: output };

@@ -20,8 +20,6 @@
       "name": "@sentinel/agent",
       "dependencies": {
         "@ai-sdk/openai": "latest",
-        "@composio/core": "^0.11.0",
-        "@composio/openai": "^0.9.3",
         "@sentinel/config": "workspace:*",
         "@sentinel/core": "workspace:*",
         "@sentinel/db": "workspace:*",
@@ -37,6 +35,7 @@
     "apps/api": {
       "name": "@sentinel/api",
       "dependencies": {
+        "@composio/core": "^0.11.0",
         "@hono/zod-validator": "latest",
         "@sentinel/config": "workspace:*",
         "@sentinel/core": "workspace:*",
@@ -226,7 +225,6 @@
 
     "@composio/json-schema-to-zod": ["@composio/json-schema-to-zod@0.1.20", "", { "peerDependencies": { "zod": ">=3.25.76 <5" } }, "sha512-d4V34itLrUWG/VBh7ciznKcxF/T22MBLHmuEzHoX0zsBOHsUmjYz5qtDh20S2p3FE+HHvLZxpXiv8yfdd4yI+Q=="],
 
-    "@composio/openai": ["@composio/openai@0.9.3", "", { "peerDependencies": { "@composio/core": ">=0.10.0 <1.0.0", "openai": "^6.16.0" } }, "sha512-TKdro0Hz4So/Bqojq3cpFZMjRa5V6E/MH0LX84G9dXIFOKE29kylGcl75lYQ/1B7KSJKNE7t68WRRiiOHSlkHQ=="],
 
     "@edge-runtime/format": ["@edge-runtime/format@2.2.1", "", {}, "sha512-JQTRVuiusQLNNLe2W9tnzBlV/GvSVcozLl4XZHk5swnRZ/v6jp8TqR8P7sqmJsQqblDZ3EztcWmLDbhRje/+8g=="],
 

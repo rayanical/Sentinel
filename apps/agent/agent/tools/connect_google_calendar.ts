@@ -11,7 +11,7 @@ export default defineTool({
   inputSchema: connectGoogleCalendarInputSchema,
   outputSchema: connectGoogleCalendarOutputSchema,
   async execute(_input, ctx) {
-    return connectGoogleCalendar(ctx.session.auth.current);
+    return connectGoogleCalendar(ctx.session.auth.current, ctx.session.id);
   },
   toModelOutput(output) {
     return { type: "json", value: output };
