@@ -12,6 +12,7 @@ import {
   plaidWebhookProcessorRoutes,
   plaidWebhookRoutes,
 } from "./routes/plaid-webhooks";
+import { profileRoutes } from "./routes/profile";
 import { telegramApiRoutes, telegramWebhookRoutes } from "./routes/telegram";
 import { transactionRoutes } from "./routes/transactions";
 import { userContextRoutes } from "./routes/user-context";
@@ -29,7 +30,7 @@ app.use(
   "/v1/*",
   cors({
     allowHeaders: ["Authorization", "Content-Type"],
-    allowMethods: ["GET", "POST", "OPTIONS"],
+    allowMethods: ["GET", "PATCH", "POST", "OPTIONS"],
     maxAge: 600,
     origin: ["http://localhost:3000", "http://127.0.0.1:3000"],
   }),
@@ -39,6 +40,7 @@ app.use("/v1/*", authMiddleware);
 
 app.route("/", healthRoutes);
 app.route("/v1/plaid", plaidRoutes);
+app.route("/v1/profile", profileRoutes);
 app.route("/v1/transactions", transactionRoutes);
 app.route("/v1/user-context", userContextRoutes);
 app.route("/v1/agent", agentRoutes);

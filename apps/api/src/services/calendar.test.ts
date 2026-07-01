@@ -6,6 +6,7 @@ import {
   isActiveGoogleCalendarAccount,
   projectCalendarEvent,
   projectCalendarResponse,
+  resolveCalendarDateRange,
 } from "./calendar";
 
 describe("calendar validation", () => {
@@ -31,6 +32,39 @@ describe("calendar validation", () => {
         maxResults: 25,
       }).success,
     ).toBe(true);
+  });
+
+  test("accepts server-owned relative date presets", () => {
+    expect(
+      listCalendarEventsInputSchema.safeParse({
+        dateRange: { preset: "today" },
+      }).success,
+    ).toBe(true);
+  });
+
+  test("resolves today from the profile timezone, not UTC", () => {
+    expect(
+      resolveCalendarDateRange(
+        { preset: "today" },
+        "America/Los_Angeles",
+        new Date("2026-07-01T00:30:00Z"),
+      ),
+    ).toEqual({
+      timeMin: "2026-06-30T07:00:00.000Z",
+      timeMax: "2026-07-01T07:00:00.000Z",
+    });
+  });
+
+  test("treats explicit date-only upper bounds as inclusive local days", () => {
+    expect(
+      resolveCalendarDateRange(
+        { from: "2026-06-30", to: "2026-06-30" },
+        "America/Los_Angeles",
+      ),
+    ).toEqual({
+      timeMin: "2026-06-30T07:00:00.000Z",
+      timeMax: "2026-07-01T07:00:00.000Z",
+    });
   });
 });
 
@@ -107,6 +141,7 @@ describe("calendar projection", () => {
         },
       },
       10,
+      "America/Los_Angeles",
     );
     expect(JSON.stringify(output)).not.toContain("private");
   });

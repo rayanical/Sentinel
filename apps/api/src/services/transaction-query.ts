@@ -7,8 +7,12 @@ import {
 } from "@sentinel/schemas";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { z } from "zod";
-
-const DEFAULT_TIMEZONE = "UTC";
+import {
+  formatDateInTimezone,
+  getUserTimezone,
+  shiftDate,
+  startOfWeek,
+} from "./user-timezone";
 
 type ServiceClient = SupabaseClient<Database>;
 
@@ -67,7 +71,7 @@ export async function queryTransactions(input: {
   now?: Date;
 }): Promise<TransactionQueryResult> {
   const query = transactionQuerySchema.parse(input.query);
-  const timezone = await getTimezone(input.supabase, input.userId);
+  const timezone = await getUserTimezone(input.supabase, input.userId);
   const dateRange = resolveDateRange(
     query.filters.dateRange ??
       (query.operation === "aggregate"
@@ -257,23 +261,6 @@ function roundMoney(value: number) {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
 
-async function getTimezone(supabase: ServiceClient, userId: string) {
-  const { data, error } = await supabase
-    .from("profiles")
-    .select("timezone")
-    .eq("id", userId)
-    .maybeSingle();
-  if (error)
-    throw new Error("Could not load profile timezone", { cause: error });
-  const timezone = data?.timezone ?? DEFAULT_TIMEZONE;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: timezone }).format();
-    return timezone;
-  } catch {
-    return DEFAULT_TIMEZONE;
-  }
-}
-
 export function resolveDateRange(
   range: TransactionQuery["filters"]["dateRange"],
   timezone: string,
@@ -282,13 +269,13 @@ export function resolveDateRange(
   if (!range) return undefined;
   if (!("preset" in range) || !range.preset) {
     const from = range.from ?? "1900-01-01";
-    const to = range.to ?? formatDate(now, timezone);
+    const to = range.to ?? formatDateInTimezone(now, timezone);
     if (from > to) throw new Error("Date range starts after it ends");
     if (daysBetween(from, to) > 366)
       throw new Error("Date range cannot exceed 366 days");
     return { from, to };
   }
-  const today = formatDate(now, timezone);
+  const today = formatDateInTimezone(now, timezone);
   const year = Number(today.slice(0, 4));
   const month = Number(today.slice(5, 7));
   if (range.preset === "today") return { from: today, to: today };
@@ -311,29 +298,6 @@ export function resolveDateRange(
   const thisWeek = startOfWeek(today);
   if (range.preset === "this_week") return { from: thisWeek, to: today };
   return { from: shiftDate(thisWeek, -7), to: shiftDate(thisWeek, -1) };
-}
-
-function formatDate(date: Date, timezone: string) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    day: "2-digit",
-    month: "2-digit",
-    timeZone: timezone,
-    year: "numeric",
-  }).formatToParts(date);
-  const get = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((part) => part.type === type)?.value;
-  return `${get("year")}-${get("month")}-${get("day")}`;
-}
-
-function shiftDate(date: string, days: number) {
-  const shifted = new Date(`${date}T00:00:00Z`);
-  shifted.setUTCDate(shifted.getUTCDate() + days);
-  return shifted.toISOString().slice(0, 10);
-}
-
-function startOfWeek(date: string) {
-  const value = new Date(`${date}T00:00:00Z`);
-  return shiftDate(date, -((value.getUTCDay() + 6) % 7));
 }
 
 function daysBetween(from: string, to: string) {

@@ -13,8 +13,10 @@ import {
   createPlaidUpdateLinkToken,
   createTelegramLinkCode,
   exchangePlaidPublicToken,
+  getProfileSettings,
   listPlaidItems,
   syncPlaidTransactions,
+  updateProfileTimezone,
 } from "@/lib/api";
 import { hasSupabaseBrowserConfig } from "@/lib/env";
 import { getSupabaseBrowserClient } from "@/lib/supabase";
@@ -341,6 +343,7 @@ function BankSetup({
         </Button>
       </div>
       <Status state={state} text={message} />
+      <TimezoneSettings session={session} />
       <div className="space-y-3 border-t border-border pt-5">
         <div className="flex items-center justify-between gap-3">
           <h2 className="text-lg font-medium">Bank connections</h2>
@@ -429,6 +432,123 @@ function BankSetup({
       </div>
     </section>
   );
+}
+
+function TimezoneSettings({ session }: Readonly<{ session: AuthSession }>) {
+  const [deviceTimezone] = useState(detectDeviceTimezone);
+  const [message, setMessage] = useState<string | null>(null);
+  const [state, setState] = useState<RequestState>("loading");
+  const [timezone, setTimezone] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+
+    void getProfileSettings(session.access_token)
+      .then(async (profile) => {
+        const initial = profile.timezone ?? deviceTimezone;
+        if (!initial) {
+          if (!cancelled) {
+            setMessage("Enter an IANA timezone such as America/Los_Angeles.");
+            setState("idle");
+          }
+          return;
+        }
+        const saved = profile.timezone
+          ? profile
+          : await updateProfileTimezone(session.access_token, initial);
+        if (!cancelled) {
+          setTimezone(saved.timezone ?? initial);
+          setMessage(
+            profile.timezone
+              ? "Timezone controls local dates in Telegram."
+              : `Detected and saved ${initial}.`,
+          );
+          setState("success");
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setMessage(getErrorMessage(error));
+          setState("error");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [deviceTimezone, session.access_token]);
+
+  async function save(nextTimezone = timezone) {
+    if (!nextTimezone) return;
+    setState("loading");
+    setMessage("Saving timezone...");
+    try {
+      const profile = await updateProfileTimezone(
+        session.access_token,
+        nextTimezone,
+      );
+      setTimezone(profile.timezone ?? nextTimezone);
+      setMessage(`Using ${profile.timezone ?? nextTimezone}.`);
+      setState("success");
+    } catch (error) {
+      setMessage(getErrorMessage(error));
+      setState("error");
+    }
+  }
+
+  return (
+    <div className="space-y-3 border-t border-border pt-5">
+      <h2 className="text-lg font-medium">Profile</h2>
+      <label className="block text-sm font-medium" htmlFor="timezone">
+        Timezone
+      </label>
+      <input
+        className="h-10 w-full rounded-md border border-border px-3"
+        id="timezone"
+        onChange={(event) => setTimezone(event.target.value)}
+        placeholder="America/Los_Angeles"
+        spellCheck={false}
+        value={timezone}
+      />
+      {deviceTimezone ? (
+        <p className="text-sm text-muted-foreground">
+          Device timezone: {deviceTimezone}
+        </p>
+      ) : null}
+      <div className="flex flex-wrap gap-3">
+        <Button
+          disabled={state === "loading" || !timezone}
+          onClick={() => void save()}
+          type="button"
+          variant="secondary"
+        >
+          Save timezone
+        </Button>
+        {deviceTimezone && deviceTimezone !== timezone ? (
+          <Button
+            disabled={state === "loading"}
+            onClick={() => {
+              setTimezone(deviceTimezone);
+              void save(deviceTimezone);
+            }}
+            type="button"
+            variant="ghost"
+          >
+            Use device timezone
+          </Button>
+        ) : null}
+      </div>
+      <Status state={state} text={message} />
+    </div>
+  );
+}
+
+function detectDeviceTimezone() {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+  } catch {
+    return "";
+  }
 }
 
 function Status({

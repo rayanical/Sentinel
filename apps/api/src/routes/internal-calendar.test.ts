@@ -41,6 +41,7 @@ function harness(options?: { connectError?: unknown; listError?: unknown }) {
       return {
         provider: "google_calendar",
         status: "ok",
+        queryTimezone: "America/Los_Angeles",
         events: [
           {
             id: "private-id",

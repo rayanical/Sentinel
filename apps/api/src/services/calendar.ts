@@ -6,6 +6,14 @@ import {
   listCalendarEventsInputSchema,
   listCalendarEventsOutputSchema,
 } from "@sentinel/schemas";
+import { createSupabaseServiceClient } from "../lib/supabase";
+import {
+  formatDateInTimezone,
+  getUserTimezone,
+  localMidnightIso,
+  shiftDate,
+  startOfWeek,
+} from "./user-timezone";
 
 const URL = /(?:https?:\/\/|www\.)\S+/gi;
 const EMAIL = /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi;
@@ -159,10 +167,15 @@ function eventArray(response: unknown): unknown[] {
   return [];
 }
 
-export function projectCalendarResponse(response: unknown, maxResults: number) {
+export function projectCalendarResponse(
+  response: unknown,
+  maxResults: number,
+  queryTimezone: string,
+) {
   return listCalendarEventsOutputSchema.parse({
     provider: "google_calendar",
     status: "ok",
+    queryTimezone,
     events: eventArray(response)
       .flatMap((item) => {
         const event = projectCalendarEvent(item);
@@ -247,15 +260,57 @@ export function classifyCalendarError(error: unknown): CalendarFailure {
   return "temporary_failure";
 }
 
-export function buildCalendarListArguments(input: ListCalendarEventsInput) {
-  const parsed = listCalendarEventsInputSchema.parse(input);
+export interface ResolvedCalendarDateRange {
+  timeMax: string;
+  timeMin: string;
+}
+
+export function resolveCalendarDateRange(
+  input: ListCalendarEventsInput["dateRange"],
+  timezone: string,
+  now = new Date(),
+): ResolvedCalendarDateRange {
+  if ("preset" in input) {
+    const today = formatDateInTimezone(now, timezone);
+    const thisWeek = startOfWeek(today);
+    const [from, toExclusive] =
+      input.preset === "today"
+        ? [today, shiftDate(today, 1)]
+        : input.preset === "tomorrow"
+          ? [shiftDate(today, 1), shiftDate(today, 2)]
+          : input.preset === "yesterday"
+            ? [shiftDate(today, -1), today]
+            : input.preset === "this_week"
+              ? [thisWeek, shiftDate(thisWeek, 7)]
+              : input.preset === "next_week"
+                ? [shiftDate(thisWeek, 7), shiftDate(thisWeek, 14)]
+                : [today, shiftDate(today, 7)];
+    return {
+      timeMin: localMidnightIso(from, timezone),
+      timeMax: localMidnightIso(toExclusive, timezone),
+    };
+  }
+  return {
+    timeMin: /^\d{4}-\d{2}-\d{2}$/.test(input.from)
+      ? localMidnightIso(input.from, timezone)
+      : input.from,
+    timeMax: /^\d{4}-\d{2}-\d{2}$/.test(input.to)
+      ? localMidnightIso(shiftDate(input.to, 1), timezone)
+      : input.to,
+  };
+}
+
+export function buildCalendarListArguments(
+  range: ResolvedCalendarDateRange,
+  maxResults: number,
+) {
   return {
     calendarId: "primary",
-    maxResults: parsed.maxResults,
+    maxResults,
     orderBy: "startTime",
     singleEvents: true,
-    timeMax: parsed.dateRange.to,
-    timeMin: parsed.dateRange.from,
+    timeMax: range.timeMax,
+    timeMin: range.timeMin,
   };
 }
 
@@ -377,9 +432,23 @@ export async function connectGoogleCalendar(
 export async function listCalendarEvents(
   userId: string,
   input: ListCalendarEventsInput,
-  dependencies?: { client?: CalendarProviderClient; env?: RuntimeEnv },
+  dependencies?: {
+    client?: CalendarProviderClient;
+    createSupabase?: typeof createSupabaseServiceClient;
+    env?: RuntimeEnv;
+    now?: Date;
+  },
 ) {
   const parsed = listCalendarEventsInputSchema.parse(input);
+  const supabase = (
+    dependencies?.createSupabase ?? createSupabaseServiceClient
+  )();
+  const queryTimezone = await getUserTimezone(supabase, userId);
+  const dateRange = resolveCalendarDateRange(
+    parsed.dateRange,
+    queryTimezone,
+    dependencies?.now,
+  );
   const env = settings(dependencies?.env ?? process.env);
   if (!env.COMPOSIO_API_KEY)
     throw new Error("Calendar service is not configured");
@@ -388,15 +457,16 @@ export async function listCalendarEvents(
   try {
     const response = await client.listEvents({
       actionSlug: env.COMPOSIO_GOOGLE_CALENDAR_LIST_EVENTS_ACTION,
-      arguments: buildCalendarListArguments(parsed),
+      arguments: buildCalendarListArguments(dateRange, parsed.maxResults),
       userId: `sentinel:${userId}`,
     });
-    return projectCalendarResponse(response, parsed.maxResults);
+    return projectCalendarResponse(response, parsed.maxResults, queryTimezone);
   } catch (error) {
     if (classifyCalendarError(error) === "not_connected")
       return listCalendarEventsOutputSchema.parse({
         provider: "google_calendar",
         status: "not_connected",
+        queryTimezone,
         events: [],
       });
     throw error;

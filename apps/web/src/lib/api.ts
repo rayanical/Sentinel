@@ -2,6 +2,7 @@ import {
   plaidItemsResponseSchema,
   plaidLinkTokenResponseSchema,
   plaidSyncResponseSchema,
+  profileSettingsSchema,
 } from "@sentinel/schemas";
 import { webEnv } from "@/lib/env";
 
@@ -83,9 +84,30 @@ export function createTelegramLinkCode(token: string) {
   });
 }
 
+export function getProfileSettings(token: string) {
+  return getJson("/v1/profile", token).then((payload) =>
+    profileSettingsSchema.parse(payload),
+  );
+}
+
+export function updateProfileTimezone(token: string, timezone: string) {
+  return requestJson("/v1/profile", {
+    body: { timezone },
+    method: "PATCH",
+    token,
+  }).then((payload) => profileSettingsSchema.parse(payload));
+}
+
 async function postJson<TResponse = unknown>(
   path: string,
   options: ApiOptions,
+) {
+  return requestJson<TResponse>(path, { ...options, method: "POST" });
+}
+
+async function requestJson<TResponse = unknown>(
+  path: string,
+  options: ApiOptions & { method: "PATCH" | "POST" },
 ) {
   const response = await fetch(`${webEnv.apiUrl}${path}`, {
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
@@ -93,7 +115,7 @@ async function postJson<TResponse = unknown>(
       Authorization: `Bearer ${options.token}`,
       "Content-Type": "application/json",
     },
-    method: "POST",
+    method: options.method,
   });
 
   const payload = await readJson(response);

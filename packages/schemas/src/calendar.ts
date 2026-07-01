@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { profileTimezoneSchema } from "./profile";
 
 const MAX_RANGE_MS = 90 * 24 * 60 * 60 * 1_000;
 const isoDate = /^\d{4}-\d{2}-\d{2}$/;
@@ -53,18 +54,37 @@ export const connectGoogleCalendarOutputSchema = z.object({
   connectUrl: z.url().optional(),
 });
 
+export const calendarDatePresetSchema = z.enum([
+  "today",
+  "tomorrow",
+  "yesterday",
+  "this_week",
+  "next_week",
+  "next_7_days",
+]);
+
+const explicitCalendarDateRangeSchema = z
+  .object({
+    from: calendarBoundarySchema,
+    to: calendarBoundarySchema,
+  })
+  .strict();
+
+const presetCalendarDateRangeSchema = z
+  .object({ preset: calendarDatePresetSchema })
+  .strict();
+
 export const listCalendarEventsInputSchema = z
   .object({
-    dateRange: z
-      .object({
-        from: calendarBoundarySchema,
-        to: calendarBoundarySchema,
-      })
-      .strict(),
+    dateRange: z.union([
+      presetCalendarDateRangeSchema,
+      explicitCalendarDateRangeSchema,
+    ]),
     maxResults: z.number().int().min(1).max(25).default(10),
   })
   .strict()
   .superRefine(({ dateRange }, ctx) => {
+    if ("preset" in dateRange) return;
     const from = parseBoundary(dateRange.from);
     const to = parseBoundary(dateRange.to);
     if (from === undefined || to === undefined) return;
@@ -99,6 +119,7 @@ export const calendarEventSchema = z.object({
 export const listCalendarEventsOutputSchema = z.object({
   provider: z.literal("google_calendar"),
   status: z.enum(["ok", "not_connected"]),
+  queryTimezone: profileTimezoneSchema,
   events: z.array(calendarEventSchema).max(25),
 });
 

@@ -58,6 +58,7 @@ describe("thin Google Calendar tools", () => {
           return Response.json({
             provider: "google_calendar",
             status: "ok",
+            queryTimezone: "America/Los_Angeles",
             events: [],
           });
         }) as typeof fetch,
