@@ -1,5 +1,6 @@
 export * from "./agent-events";
 export * from "./calendar";
+export * from "./gmail";
 export * from "./plaid";
 export * from "./profile";
 export * from "./risk";

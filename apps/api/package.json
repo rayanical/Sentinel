@@ -9,8 +9,8 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@composio/core": "^0.13.1",
     "@hono/zod-validator": "latest",
-    "@composio/core": "^0.11.0",
     "@sentinel/config": "workspace:*",
     "@sentinel/core": "workspace:*",
     "@sentinel/db": "workspace:*",
@@ -19,12 +19,14 @@
     "eve": "0.13.4",
     "grammy": "^1.44.0",
     "hono": "latest",
+    "html-to-text": "^10.0.0",
     "jose": "^6.2.3",
     "plaid": "^42.2.0",
     "zod": "latest"
   },
   "devDependencies": {
     "@types/bun": "latest",
+    "@types/html-to-text": "^9.0.4",
     "@types/node": "latest"
   }
 }

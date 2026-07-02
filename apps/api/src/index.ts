@@ -6,6 +6,7 @@ import { rateLimitMiddleware } from "./middleware/rate-limit";
 import { agentRoutes } from "./routes/agent";
 import { healthRoutes } from "./routes/health";
 import { internalCalendarRoutes } from "./routes/internal-calendar";
+import { internalGmailRoutes } from "./routes/internal-gmail";
 import { internalTransactionRoutes } from "./routes/internal-transactions";
 import { plaidRoutes } from "./routes/plaid";
 import {
@@ -49,6 +50,7 @@ app.route("/webhooks/telegram", telegramWebhookRoutes);
 app.route("/webhooks/plaid", plaidWebhookRoutes);
 app.route("/internal/plaid/webhooks/process", plaidWebhookProcessorRoutes);
 app.route("/internal/calendar", internalCalendarRoutes);
+app.route("/internal/gmail", internalGmailRoutes);
 app.route("/internal/transactions", internalTransactionRoutes);
 
 app.onError((error, c) => {

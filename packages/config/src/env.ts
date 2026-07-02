@@ -15,6 +15,9 @@ const serverEnvSchema = z.object({
   COMPOSIO_GOOGLE_CALENDAR_LIST_EVENTS_ACTION: z
     .string()
     .default("GOOGLECALENDAR_EVENTS_LIST"),
+  COMPOSIO_GMAIL_AUTH_CONFIG_ID: z.string().optional(),
+  COMPOSIO_GMAIL_CALLBACK_URL: z.string().url().optional(),
+  COMPOSIO_GMAIL_FETCH_EMAILS_ACTION: z.string().default("GMAIL_FETCH_EMAILS"),
   TAVILY_API_KEY: z.string().optional(),
   PLAID_CLIENT_ID: z.string().optional(),
   PLAID_SECRET: z.string().optional(),
