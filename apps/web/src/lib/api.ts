@@ -4,7 +4,7 @@ import {
   plaidSyncResponseSchema,
   profileSettingsSchema,
 } from "@sentinel/schemas";
-import { webEnv } from "@/lib/env";
+import { webEnv } from "./env";
 
 export type ExchangePublicTokenInput = {
   institution?: {
@@ -32,6 +32,16 @@ type ApiOptions = {
   body?: unknown;
   token: string;
 };
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
 
 export function createPlaidLinkToken(token: string) {
   return postJson("/v1/plaid/link-token", { token }).then((payload) =>
@@ -121,7 +131,10 @@ async function requestJson<TResponse = unknown>(
   const payload = await readJson(response);
 
   if (!response.ok) {
-    throw new Error(getApiErrorMessage(payload, response.status));
+    throw new ApiError(
+      getApiErrorMessage(payload, response.status),
+      response.status,
+    );
   }
 
   return payload as TResponse;
@@ -134,7 +147,10 @@ async function getJson(path: string, token: string) {
   const payload = await readJson(response);
 
   if (!response.ok) {
-    throw new Error(getApiErrorMessage(payload, response.status));
+    throw new ApiError(
+      getApiErrorMessage(payload, response.status),
+      response.status,
+    );
   }
 
   return payload;
