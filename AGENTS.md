@@ -80,8 +80,9 @@ Core services and dependencies:
 - Supabase for Postgres, auth/session data, RLS, audit logs, transaction store, and memory store.
 - Plaid official SDK in `apps/api` for bank connectivity, starting with Plaid Sandbox.
 - `react-plaid-link` in `apps/web` for Link.
+- TanStack Query in `apps/web` for authenticated server-state caching, mutations, and targeted invalidation.
 - grammY in `apps/api` for Telegram bot webhooks.
-- Composio SDK in `apps/agent` for external app/tool integrations.
+- Composio SDK in `apps/api` for authenticated external evidence integrations. Eve calls thin Hono-backed tools and never executes Composio directly.
 - Tavily in `apps/agent` for auditable web research.
 - Native OpenAI Responses web search is a fallback option, not the default evidence pipeline.
 - Vercel Workflow and Sandbox remain available for durable/scheduled work and isolated execution.
@@ -150,38 +151,83 @@ Separate tool actions by risk:
 
 When unsure, classify an action as an external side effect.
 
-## Minimal End-to-End Plan
+## Current Product Status
 
-The first thin slice should prove the real product loop:
+The minimal end-to-end product loop is complete and has been exercised through the live Telegram surface.
 
-1. Supabase schema for users, Telegram links, Plaid items, accounts, transactions, memory, investigations, and audit logs.
-2. Supabase SSR auth in `apps/web`.
-3. Plaid Sandbox Link flow:
-   - create link token in Hono
-   - launch Link in TanStack Start
-   - exchange public token in Hono
-   - store item/access token server-side
-4. Pull transactions once with Plaid `/transactions/sync`.
-5. Persist normalized transactions to Supabase.
-6. Telegram webhook receives a message and maps `chat_id` to a user.
-7. Eve orchestrator answers a basic private-data question from Telegram using internal tools, for example: "show my latest transactions".
-8. Add one simple anomaly path after the data loop works.
+Completed foundation:
 
-No subagents in the first slice. Use the main orchestrator plus direct tools only.
+- Supabase auth, schema, RLS, user profiles, timezone ownership, and sanitized audit logging.
+- Minimal TanStack Start setup UI for authentication, Plaid, Telegram, and profile configuration. Telegram remains the only chat surface.
+- TanStack Query for user-scoped web server state, mutations, retries, and cache invalidation without putting credentials in query keys.
+- Plaid Sandbox Link, public-token exchange, server-only token storage, initial transaction sync, cursor-based incremental sync, normalized inflow/outflow amounts, and verified transaction webhooks.
+- Telegram one-time account linking, private-chat enforcement, authenticated webhook ingestion, and safe error handling.
+- Eve conversational orchestration with retained conversation continuation and natural follow-up handling.
+- A production-shaped `query_transactions` tool with trusted identity binding, structured filters, aggregates, stable pagination, timezone-aware date presets, exact rate normalization, and removed-transaction filtering.
+- A bounded calculator tool for exact arithmetic that should not be delegated to model mental math.
+- Tavily research with sanitized evidence and source URLs for current public information.
+- Read-only Google Calendar evidence through Composio behind authenticated Hono routes, including profile-timezone date resolution.
+- Read-only Gmail connection and native Gmail search through Composio behind authenticated Hono routes, including complete readable message bodies, MIME/HTML normalization, sanitized audits, and a hard result cap of 10.
+- Automated tests covering private identity boundaries, transaction semantics, webhook verification, audit sanitization, Calendar and Gmail normalization, and agent-to-Hono tool boundaries.
 
-Avoid building the full chat experience, full fraud engine, or multi-agent investigation system before this slice works end to end.
+The system can currently connect a user to Plaid, Telegram, Calendar, and Gmail, then answer conversational questions using private transactions, private contextual evidence, exact calculations, and current public research.
 
-Acceptance criteria for the first slice:
+## Remaining Roadmap
 
-- A user can sign in locally through the web app.
-- A user can connect a Plaid Sandbox account through Link.
-- The API exchanges the Plaid public token and stores server-only Plaid item data.
-- The API can run one `/transactions/sync` pull and persist normalized transactions.
-- Telegram webhook ingestion validates the configured secret and records or resolves a Telegram chat mapping.
-- The orchestrator can answer "show my latest transactions" using stored private transaction data, not mock data.
-- Every server-side operation writes enough audit data to explain what happened.
-- No external financial or messaging side effect occurs without explicit approval.
-- `bun run typecheck`, `bun run check`, relevant web build, and relevant agent checks pass.
+The next priority is the first manual investigation vertical slice. Do not add more integrations before proving this loop.
+
+### 1. Manual Investigation
+
+Build one orchestrator-owned path:
+
+1. The user asks Sentinel to investigate a transaction or suspicious event.
+2. Eve fetches the transaction and relevant historical patterns.
+3. Eve searches Gmail and Calendar when private context is useful.
+4. Eve uses Tavily only when public merchant or benchmark evidence is needed.
+5. Tools return structured evidence; Eve produces findings, confidence, contradictions, unanswered questions, and a recommended next action.
+6. The user receives a concise, evidence-backed Telegram explanation.
+
+Start with one orchestrator and direct tools. Do not introduce investigation subagents until the single-agent evidence workflow is proven and context pressure or parallel reasoning clearly justifies specialists.
+
+### 2. Proactive Investigations
+
+- Start durable investigation work from eligible Plaid transaction webhook events.
+- Add idempotency, retries, deduplication, notification cooldowns, and evidence persistence.
+- Let Eve decide whether evidence merits a user-facing alert; do not rebuild a rigid deterministic fraud-rules engine.
+- Keep deterministic code responsible for permissions, workflow state, delivery policy, and auditability.
+
+### 3. Decisions And Approvals
+
+- Support user outcomes such as recognized, unrecognized, remind later, and investigate further.
+- Add approval-gated drafts and later external actions such as dispute guidance or merchant outreach.
+- Never perform financial, messaging, memory, or account-changing side effects without explicit approval and audit logging.
+
+### 4. Memory And Context
+
+- Design deliberate durable memory for travel, trusted merchants, recurring situations, preferences, and user corrections.
+- Keep raw conversation history separate from extracted durable facts.
+- Give users visibility and control over retained memory.
+
+### 5. Production Operations
+
+- Deploy web, Hono, Eve, and durable workflow infrastructure.
+- Replace temporary Cloudflare quick tunnels with stable production endpoints.
+- Move Plaid through Development and Production readiness.
+- Replace Composio-managed Google consent with branded OAuth before production launch.
+- Add monitoring, tracing, webhook recovery, secret rotation, backups, and operational runbooks.
+
+### 6. Product Expansion
+
+- Subscription detection and auditing.
+- Budgeting, spending guidance, recurring bills, and merchant legitimacy research.
+- Web alert review, settings, approval history, and connection-health surfaces.
+- Add integrations only when a validated investigation or user workflow requires them.
+
+### 7. Evals
+
+- Build datasets for fraud and non-fraud scenarios, missing evidence, and contradictory evidence.
+- Measure tool selection, privacy leakage, evidence grounding, confidence calibration, false-positive alert rate, and response usefulness.
+- Run evals before enabling broad proactive notifications.
 
 ## Verification
 

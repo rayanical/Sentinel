@@ -6,8 +6,6 @@ import type {
 } from "@sentinel/schemas";
 import { Client } from "eve/client";
 
-const EVE_RESPONSE_TIMEOUT_MS = 15_000;
-
 interface EveTurnResult {
   message: string | undefined;
   sessionId: string;
@@ -51,7 +49,7 @@ export async function respondToAgentMessage(
     const session = eveClient.session(input.eveSessionState);
     const response = await session.send({
       message: input.messageText,
-      signal: AbortSignal.timeout(EVE_RESPONSE_TIMEOUT_MS),
+      signal: new AbortController().signal,
     });
     const result = await response.result();
     const reply = result.message?.trim();

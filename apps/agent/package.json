@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "eve dev",
     "build": "eve build",
+    "start": "eve start",
     "info": "eve info",
     "eval": "eve eval",
     "typecheck": "tsc --noEmit"
@@ -18,6 +19,7 @@
     "@tavily/core": "^0.7.6",
     "@vercel/sandbox": "latest",
     "eve": "0.13.4",
+    "just-bash": "^3.0.2",
     "openai": "^6.44.0",
     "workflow": "latest",
     "zod": "latest"

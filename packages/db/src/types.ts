@@ -148,33 +148,71 @@ export type Database = {
       };
       investigations: {
         Row: {
+          assessment: string | null;
+          completed_at: string | null;
+          confidence: string | null;
           created_at: string;
+          eve_session_id: string | null;
           id: string;
           metadata: Json;
+          parent_investigation_id: string | null;
+          result: Json | null;
           status: string;
           summary: string | null;
+          transaction_id: string | null;
+          trigger_type: string;
           updated_at: string;
           user_id: string;
         };
         Insert: {
+          assessment?: string | null;
+          completed_at?: string | null;
+          confidence?: string | null;
           created_at?: string;
+          eve_session_id?: string | null;
           id?: string;
           metadata?: Json;
+          parent_investigation_id?: string | null;
+          result?: Json | null;
           status?: string;
           summary?: string | null;
+          transaction_id?: string | null;
+          trigger_type?: string;
           updated_at?: string;
           user_id: string;
         };
         Update: {
+          assessment?: string | null;
+          completed_at?: string | null;
+          confidence?: string | null;
           created_at?: string;
+          eve_session_id?: string | null;
           id?: string;
           metadata?: Json;
+          parent_investigation_id?: string | null;
+          result?: Json | null;
           status?: string;
           summary?: string | null;
+          transaction_id?: string | null;
+          trigger_type?: string;
           updated_at?: string;
           user_id?: string;
         };
         Relationships: [
+          {
+            foreignKeyName: "investigations_parent_investigation_id_fkey";
+            columns: ["parent_investigation_id"];
+            isOneToOne: false;
+            referencedRelation: "investigations";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "investigations_transaction_id_fkey";
+            columns: ["transaction_id"];
+            isOneToOne: false;
+            referencedRelation: "transactions";
+            referencedColumns: ["id"];
+          },
           {
             foreignKeyName: "investigations_user_id_fkey";
             columns: ["user_id"];
