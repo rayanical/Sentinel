@@ -17,6 +17,16 @@ const result = {
       rationale: "The receipt amount and date match the charge.",
     },
   ],
+  sourceCoverage: [
+    { source: "transaction", status: "queried", rationale: "Reviewed." },
+    { source: "gmail", status: "queried", rationale: "Searched receipts." },
+    {
+      source: "calendar",
+      status: "not_relevant",
+      rationale: "No location question.",
+    },
+    { source: "web", status: "not_relevant", rationale: "Merchant was known." },
+  ],
   contradictions: [],
   missingEvidence: [],
   summary: "The receipt matches the transaction.",
@@ -44,14 +54,7 @@ describe("investigation schemas", () => {
         parentInvestigationId: crypto.randomUUID(),
         progressMessage: "I’m taking another look with the new context.",
       }).success,
-    ).toBeTrue();
-    expect(
-      startInvestigationInputSchema.parse({
-        transactionId: crypto.randomUUID(),
-        parentInvestigationId: "00000000-0000-0000-0000-000000000000",
-        progressMessage: "I’m checking that transaction now.",
-      }).parentInvestigationId,
-    ).toBeUndefined();
+    ).toBeFalse();
     expect(
       investigationResultSchema.safeParse({
         ...result,
@@ -62,6 +65,24 @@ describe("investigation schemas", () => {
       investigationResultSchema.safeParse({
         ...result,
         summary: "x".repeat(1_501),
+      }).success,
+    ).toBeFalse();
+  });
+
+  test("requires exactly one coverage entry for every source", () => {
+    expect(
+      investigationResultSchema.safeParse({
+        ...result,
+        sourceCoverage: result.sourceCoverage.slice(0, 3),
+      }).success,
+    ).toBeFalse();
+    expect(
+      investigationResultSchema.safeParse({
+        ...result,
+        sourceCoverage: [
+          ...result.sourceCoverage.slice(0, 3),
+          result.sourceCoverage[0],
+        ],
       }).success,
     ).toBeFalse();
   });

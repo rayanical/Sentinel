@@ -155,7 +155,6 @@ export type Database = {
           eve_session_id: string | null;
           id: string;
           metadata: Json;
-          parent_investigation_id: string | null;
           result: Json | null;
           status: string;
           summary: string | null;
@@ -172,7 +171,6 @@ export type Database = {
           eve_session_id?: string | null;
           id?: string;
           metadata?: Json;
-          parent_investigation_id?: string | null;
           result?: Json | null;
           status?: string;
           summary?: string | null;
@@ -189,7 +187,6 @@ export type Database = {
           eve_session_id?: string | null;
           id?: string;
           metadata?: Json;
-          parent_investigation_id?: string | null;
           result?: Json | null;
           status?: string;
           summary?: string | null;
@@ -199,13 +196,6 @@ export type Database = {
           user_id?: string;
         };
         Relationships: [
-          {
-            foreignKeyName: "investigations_parent_investigation_id_fkey";
-            columns: ["parent_investigation_id"];
-            isOneToOne: false;
-            referencedRelation: "investigations";
-            referencedColumns: ["id"];
-          },
           {
             foreignKeyName: "investigations_transaction_id_fkey";
             columns: ["transaction_id"];

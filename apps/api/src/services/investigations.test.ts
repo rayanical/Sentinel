@@ -8,11 +8,11 @@ import {
 const userId = "11111111-1111-4111-8111-111111111111";
 const transactionId = "22222222-2222-4222-8222-222222222222";
 const investigationId = "33333333-3333-4333-8333-333333333333";
-const parentInvestigationId = "44444444-4444-4444-8444-444444444444";
+const previousInvestigationId = "44444444-4444-4444-8444-444444444444";
 
 function startHarness(
   transaction: Record<string, unknown> | null,
-  parent?: Record<string, unknown> | null,
+  previous?: Record<string, unknown> | null,
 ) {
   const filters: Array<[string, unknown]> = [];
   const inserts: Record<string, unknown>[] = [];
@@ -28,14 +28,27 @@ function startHarness(
     },
     maybeSingle: async () => ({ data: transaction, error: null }),
   };
-  const insertQuery = {
+  const investigationQuery = {
+    select: () => investigationQuery,
+    eq: (key: string, value: unknown) => {
+      filters.push([key, value]);
+      return investigationQuery;
+    },
+    in: (key: string, value: unknown) => {
+      filters.push([key, value]);
+      return investigationQuery;
+    },
+    not: () => investigationQuery,
+    order: () => investigationQuery,
+    limit: () => investigationQuery,
+    maybeSingle: async () => ({ data: previous ?? null, error: null }),
     insert: (value: Record<string, unknown>) => {
       inserts.push(value);
-      return insertQuery;
+      return investigationInsert;
     },
-    select: () => insertQuery,
-    eq: () => insertQuery,
-    maybeSingle: async () => ({ data: parent ?? null, error: null }),
+  };
+  const investigationInsert = {
+    select: () => investigationInsert,
     single: async () => ({ data: { id: investigationId }, error: null }),
   };
   return {
@@ -43,7 +56,7 @@ function startHarness(
     inserts,
     supabase: {
       from: (table: string) =>
-        table === "transactions" ? transactionQuery : insertQuery,
+        table === "transactions" ? transactionQuery : investigationQuery,
     } as never,
   };
 }
@@ -63,6 +76,29 @@ const transaction = {
   location: { city: "Los Angeles", lat: 34, address: "private" },
   plaid_accounts: { id: transactionId, name: "Checking", mask: "1234" },
 };
+
+const coverage = [
+  {
+    source: "transaction" as const,
+    status: "queried" as const,
+    rationale: "Reviewed.",
+  },
+  {
+    source: "gmail" as const,
+    status: "not_relevant" as const,
+    rationale: "Not needed.",
+  },
+  {
+    source: "calendar" as const,
+    status: "not_relevant" as const,
+    rationale: "Not needed.",
+  },
+  {
+    source: "web" as const,
+    status: "not_relevant" as const,
+    rationale: "Not needed.",
+  },
+];
 
 describe("investigation service", () => {
   test("scopes the exact active transaction and normalizes Plaid signs", async () => {
@@ -95,11 +131,9 @@ describe("investigation service", () => {
     expect(output.transaction.category).toEqual([]);
   });
 
-  test("creates an immutable continuation linked to a completed assessment", async () => {
+  test("returns the latest prior assessment for the same transaction automatically", async () => {
     const h = startHarness(transaction, {
-      id: parentInvestigationId,
-      transaction_id: transactionId,
-      status: "completed",
+      id: previousInvestigationId,
       assessment: "insufficient_evidence",
       confidence: "medium",
       summary: "The first pass was inconclusive.",
@@ -108,40 +142,47 @@ describe("investigation service", () => {
       sessionId: "session",
       supabase: h.supabase,
       transactionId,
-      parentInvestigationId,
       userId,
     });
 
-    expect(h.inserts[0]).toMatchObject({
-      parent_investigation_id: parentInvestigationId,
-    });
+    expect(h.inserts[0]).not.toHaveProperty("parent_investigation_id");
     expect(output.previousAssessment).toEqual({
-      investigationId: parentInvestigationId,
+      investigationId: previousInvestigationId,
       assessment: "insufficient_evidence",
       confidence: "medium",
       summary: "The first pass was inconclusive.",
     });
   });
 
-  test("rejects a continuation for a different transaction", async () => {
-    const h = startHarness(transaction, {
-      id: parentInvestigationId,
-      transaction_id: crypto.randomUUID(),
-      status: "completed",
-      assessment: "insufficient_evidence",
-      confidence: "medium",
-      summary: "Different transaction.",
+  test("scopes prior assessment lookup to the exact transaction", async () => {
+    const h = startHarness(transaction);
+    const output = await startInvestigation({
+      sessionId: "session",
+      supabase: h.supabase,
+      transactionId,
+      userId,
     });
-    await expect(
-      startInvestigation({
-        sessionId: "session",
-        supabase: h.supabase,
-        transactionId,
-        parentInvestigationId,
-        userId,
-      }),
-    ).rejects.toMatchObject({ kind: "conflict" });
-    expect(h.inserts).toHaveLength(0);
+    expect(h.filters).toContainEqual(["transaction_id", transactionId]);
+    expect(h.filters).toContainEqual(["status", ["completed", "needs_user"]]);
+    expect(output.previousAssessment).toBeNull();
+  });
+
+  test("requires Calendar for location-bearing in-store transactions", async () => {
+    const h = startHarness({
+      ...transaction,
+      payment_channel: "in store",
+      location: { city: "New York", region: "NY", country: "US" },
+    });
+    const output = await startInvestigation({
+      sessionId: "session",
+      supabase: h.supabase,
+      transactionId,
+      userId,
+    });
+    expect(output.evidenceRequirements).toEqual({ calendar: true });
+    expect(h.inserts[0]).toMatchObject({
+      metadata: { evidenceRequirements: { calendar: true } },
+    });
   });
 
   test("treats foreign or removed transactions as not found", async () => {
@@ -158,19 +199,32 @@ describe("investigation service", () => {
 
   test("only completes a running owned investigation and maps needs-user", async () => {
     const filters: Array<[string, unknown]> = [];
+    let lookupComplete = false;
     const query = {
-      update: () => query,
       select: () => query,
+      update: () => {
+        lookupComplete = true;
+        return query;
+      },
       eq: (key: string, value: unknown) => {
         filters.push([key, value]);
         return query;
       },
-      maybeSingle: async () => ({ data: { id: investigationId }, error: null }),
+      maybeSingle: async () => ({
+        data: lookupComplete
+          ? { id: investigationId }
+          : {
+              id: investigationId,
+              metadata: { evidenceRequirements: { calendar: false } },
+            },
+        error: null,
+      }),
     };
     const result = {
       assessment: "needs_user_confirmation" as const,
       confidence: "low" as const,
       evidence: [],
+      sourceCoverage: coverage,
       contradictions: [],
       missingEvidence: ["A receipt"],
       summary: "More context is needed.",
@@ -186,21 +240,72 @@ describe("investigation service", () => {
     expect(output.status).toBe("needs_user");
   });
 
+  test("rejects required Calendar completion without an audited attempt", async () => {
+    const running = {
+      id: investigationId,
+      metadata: { evidenceRequirements: { calendar: true } },
+      created_at: "2026-07-01T00:00:00Z",
+      eve_session_id: "session",
+    };
+    const investigationQuery = {
+      select: () => investigationQuery,
+      eq: () => investigationQuery,
+      maybeSingle: async () => ({ data: running, error: null }),
+    };
+    const auditQuery = {
+      select: () => auditQuery,
+      eq: () => auditQuery,
+      in: () => auditQuery,
+      contains: () => auditQuery,
+      gte: () => auditQuery,
+      limit: () => auditQuery,
+      maybeSingle: async () => ({ data: null, error: null }),
+    };
+    const result = {
+      assessment: "concerning" as const,
+      confidence: "medium" as const,
+      evidence: [
+        {
+          source: "calendar" as const,
+          signal: "concerning" as const,
+          strength: "moderate" as const,
+          fact: "The user was in Spain.",
+          rationale: "Travel conflicts with the US card-present location.",
+        },
+      ],
+      sourceCoverage: coverage.map((item) =>
+        item.source === "calendar"
+          ? { ...item, status: "queried" as const }
+          : item,
+      ),
+      contradictions: ["Travel and purchase locations conflict."],
+      missingEvidence: [],
+      summary: "The locations conflict.",
+      recommendedNextStep: "Confirm whether someone else used the card.",
+    };
+    await expect(
+      completeInvestigation({
+        completion: { investigationId, result },
+        supabase: {
+          from: (table: string) =>
+            table === "audit_logs" ? auditQuery : investigationQuery,
+        } as never,
+        userId,
+      }),
+    ).rejects.toMatchObject({ kind: "conflict" });
+  });
+
   test("rejects an investigation that is no longer running", async () => {
-    let calls = 0;
     const query = {
-      update: () => query,
       select: () => query,
       eq: () => query,
-      maybeSingle: async () =>
-        ++calls === 1
-          ? { data: null, error: null }
-          : { data: { id: investigationId, status: "completed" }, error: null },
+      maybeSingle: async () => ({ data: null, error: null }),
     };
     const result = {
       assessment: "likely_explained" as const,
       confidence: "high" as const,
       evidence: [],
+      sourceCoverage: coverage,
       contradictions: [],
       missingEvidence: [],
       summary: "Explained.",

@@ -42,7 +42,6 @@ export async function startInvestigation(input: {
   sessionId: string;
   supabase: Supabase;
   transactionId: string;
-  parentInvestigationId?: string;
   userId: string;
 }) {
   const { data: transaction, error } = await input.supabase
@@ -98,32 +97,34 @@ export async function startInvestigation(input: {
     confidence: InvestigationResult["confidence"];
     summary: string;
   } | null = null;
-  if (input.parentInvestigationId) {
-    const { data: parent, error: parentError } = await input.supabase
-      .from("investigations")
-      .select("id, transaction_id, status, assessment, confidence, summary")
-      .eq("id", input.parentInvestigationId)
-      .eq("user_id", input.userId)
-      .maybeSingle();
-    if (parentError)
-      throw new InvestigationError("database", "Parent lookup failed");
-    if (!parent) throw new InvestigationError("not_found", "Parent not found");
-    if (
-      parent.transaction_id !== input.transactionId ||
-      parent.status === "running" ||
-      !parent.assessment ||
-      !parent.confidence ||
-      !parent.summary
-    ) {
-      throw new InvestigationError("conflict", "Parent cannot be continued");
-    }
+  const { data: previous, error: previousError } = await input.supabase
+    .from("investigations")
+    .select("id, assessment, confidence, summary")
+    .eq("user_id", input.userId)
+    .eq("transaction_id", input.transactionId)
+    .in("status", ["completed", "needs_user"])
+    .not("assessment", "is", null)
+    .not("confidence", "is", null)
+    .not("summary", "is", null)
+    .order("completed_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (previousError)
+    throw new InvestigationError("database", "Prior assessment lookup failed");
+  if (previous?.assessment && previous.confidence && previous.summary) {
     previousAssessment = {
-      investigationId: parent.id,
-      assessment: parent.assessment as InvestigationResult["assessment"],
-      confidence: parent.confidence as InvestigationResult["confidence"],
-      summary: parent.summary,
+      investigationId: previous.id,
+      assessment: previous.assessment as InvestigationResult["assessment"],
+      confidence: previous.confidence as InvestigationResult["confidence"],
+      summary: previous.summary,
     };
   }
+
+  const location = normalizedTransaction.location;
+  const requiresCalendar =
+    normalizedTransaction.paymentChannel === "in store" &&
+    Boolean(location?.city || location?.region || location?.country);
+  const evidenceRequirements = { calendar: requiresCalendar };
 
   const { data: investigation, error: insertError } = await input.supabase
     .from("investigations")
@@ -133,7 +134,7 @@ export async function startInvestigation(input: {
       trigger_type: "manual",
       status: "running",
       eve_session_id: input.sessionId,
-      parent_investigation_id: input.parentInvestigationId,
+      metadata: { evidenceRequirements },
     })
     .select("id")
     .single();
@@ -148,6 +149,7 @@ export async function startInvestigation(input: {
     status: "running",
     transaction: normalizedTransaction,
     previousAssessment,
+    evidenceRequirements,
   });
 }
 
@@ -156,6 +158,65 @@ export async function completeInvestigation(input: {
   supabase: Supabase;
   userId: string;
 }) {
+  const { data: running, error: lookupError } = await input.supabase
+    .from("investigations")
+    .select("id, metadata, created_at, eve_session_id")
+    .eq("id", input.completion.investigationId)
+    .eq("user_id", input.userId)
+    .eq("status", "running")
+    .maybeSingle();
+  if (lookupError)
+    throw new InvestigationError("database", "Investigation lookup failed");
+  if (!running)
+    throw new InvestigationError(
+      "conflict",
+      "Investigation is no longer running",
+    );
+
+  const metadata = running.metadata as {
+    evidenceRequirements?: { calendar?: boolean };
+  } | null;
+  if (metadata?.evidenceRequirements?.calendar) {
+    const calendarCoverage = input.completion.result.sourceCoverage.find(
+      (item) => item.source === "calendar",
+    );
+    const hasCalendarEvidence = input.completion.result.evidence.some(
+      (item) => item.source === "calendar",
+    );
+    const { data: calendarAttempt, error: calendarAuditError } =
+      await input.supabase
+        .from("audit_logs")
+        .select("id")
+        .eq("user_id", input.userId)
+        .in("action", [
+          "agent.tool.calendar_list.completed",
+          "agent.tool.calendar_list.failed",
+        ])
+        .contains("metadata", {
+          sessionId: running.eve_session_id ?? "unknown",
+        })
+        .gte("created_at", running.created_at)
+        .limit(1)
+        .maybeSingle();
+    if (calendarAuditError)
+      throw new InvestigationError(
+        "database",
+        "Calendar evidence lookup failed",
+      );
+    if (!calendarAttempt)
+      throw new InvestigationError(
+        "conflict",
+        "Calendar was not queried for this run",
+      );
+    if (calendarCoverage?.status === "not_relevant")
+      throw new InvestigationError("conflict", "Calendar evidence is required");
+    if (calendarCoverage?.status === "queried" && !hasCalendarEvidence)
+      throw new InvestigationError(
+        "conflict",
+        "Queried Calendar requires a recorded finding",
+      );
+  }
+
   const status =
     input.completion.result.assessment === "needs_user_confirmation"
       ? "needs_user"

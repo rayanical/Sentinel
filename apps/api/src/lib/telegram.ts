@@ -32,6 +32,22 @@ export async function sendTelegramMessage(
     return false;
   }
 
-  await bot.api.sendMessage(chatId, text);
+  await bot.api.sendMessage(chatId, normalizeTelegramText(text));
   return true;
+}
+
+export function normalizeTelegramText(text: string) {
+  return text
+    .replace(/```(?:\w+)?\n?([\s\S]*?)```/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .replace(/^>\s?/gm, "")
+    .replace(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replace(/__([^_\n]+)__/g, "$1")
+    .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,!?]|$)/gm, "$1$2")
+    .replace(/(^|\s)_([^_\n]+)_(?=\s|[.,!?]|$)/gm, "$1$2")
+    .replace(/~~([^~\n]+)~~/g, "$1")
+    .replace(/`([^`\n]+)`/g, "$1")
+    .replace(/^\s*[-*+]\s+/gm, "- ")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
 }

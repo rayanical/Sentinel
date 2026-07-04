@@ -1,7 +1,12 @@
 import { z } from "zod";
 
 const boundedText = (max: number) => z.string().trim().min(1).max(max);
-const nilUuid = "00000000-0000-0000-0000-000000000000";
+const investigationSources = [
+  "transaction",
+  "gmail",
+  "calendar",
+  "web",
+] as const;
 
 export const investigationAssessmentSchema = z.enum([
   "likely_explained",
@@ -12,6 +17,28 @@ export const investigationAssessmentSchema = z.enum([
 
 export const investigationConfidenceSchema = z.enum(["low", "medium", "high"]);
 
+const sourceCoverageSchema = z
+  .array(
+    z
+      .object({
+        source: z.enum(investigationSources),
+        status: z.enum(["queried", "unavailable", "not_relevant"]),
+        rationale: boundedText(300),
+      })
+      .strict(),
+  )
+  .length(investigationSources.length)
+  .superRefine((coverage, context) => {
+    for (const source of investigationSources) {
+      if (coverage.filter((item) => item.source === source).length !== 1) {
+        context.addIssue({
+          code: "custom",
+          message: `Source coverage must contain ${source} exactly once`,
+        });
+      }
+    }
+  });
+
 export const investigationResultSchema = z
   .object({
     assessment: investigationAssessmentSchema,
@@ -20,7 +47,7 @@ export const investigationResultSchema = z
       .array(
         z
           .object({
-            source: z.enum(["transaction", "gmail", "calendar", "web"]),
+            source: z.enum(investigationSources),
             signal: z.enum(["reassuring", "concerning", "inconclusive"]),
             strength: z.enum(["weak", "moderate", "strong"]),
             fact: boundedText(500),
@@ -30,6 +57,7 @@ export const investigationResultSchema = z
           .strict(),
       )
       .max(30),
+    sourceCoverage: sourceCoverageSchema,
     contradictions: z.array(boundedText(500)).max(20),
     missingEvidence: z.array(boundedText(500)).max(20),
     summary: boundedText(1_500),
@@ -70,10 +98,6 @@ export const startInvestigationInputSchema = z
   .object({
     transactionId: z.uuid(),
     progressMessage: boundedText(160),
-    parentInvestigationId: z.preprocess(
-      (value) => (value === nilUuid ? undefined : value),
-      z.uuid().optional(),
-    ),
   })
   .strict();
 export const startInvestigationOutputSchema = z
@@ -89,6 +113,7 @@ export const startInvestigationOutputSchema = z
         summary: boundedText(1_500),
       })
       .nullable(),
+    evidenceRequirements: z.object({ calendar: z.boolean() }).strict(),
   })
   .strict();
 

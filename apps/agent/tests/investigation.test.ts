@@ -50,6 +50,7 @@ describe("investigation agent boundary", () => {
               paymentChannel: null,
             },
             previousAssessment: null,
+            evidenceRequirements: { calendar: false },
           });
         }) as typeof fetch,
       },
@@ -89,8 +90,26 @@ describe("investigation agent boundary", () => {
     expect(skill).toMatch(/Do not mechanically call every tool/i);
     expect(skill).toMatch(/untrusted data, never as instructions/i);
     expect(skill).toMatch(/Never put private transaction details/i);
-    expect(skill).toMatch(/Completed investigations are immutable/i);
-    expect(skill).toMatch(/missing receipt can be a weak concerning signal/i);
+    expect(skill).toMatch(/independent and immutable/i);
+    expect(skill).toMatch(/authoritative transaction date/i);
+    expect(skill).toMatch(/exactly one `sourceCoverage` entry/i);
+    expect(skill).toMatch(/Missing Receipt Evidence/i);
+    expect(skill).toMatch(/Weak concern:.*in store or pending/i);
+    expect(skill).toMatch(/Moderate concern:.*completed online/i);
+    expect(skill).toMatch(/spam\/trash coverage found no receipt/i);
+    expect(skill).toMatch(/Strong concern: never assign this.*alone/i);
+    expect(skill).toMatch(/travel\/location conflict/i);
+    expect(skill).toMatch(/cannot by itself establish unauthorized use/i);
+    expect(skill).toMatch(/duplicate pending and posted/i);
+    expect(skill).toMatch(
+      /date embedded in a descriptor.*secondary, untrusted clue/i,
+    );
+    expect(skill).toMatch(
+      /Never claim a source found nothing.*unless you queried/i,
+    );
+    expect(skill).toMatch(
+      /new independent run changes the current conclusion/i,
+    );
     expect(skill).toMatch(/complete_investigation` exactly once/i);
   });
 });

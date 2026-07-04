@@ -7,7 +7,7 @@ import {
 
 export default defineTool({
   description:
-    "Start a manual investigation for one exact transaction owned by the authenticated user and send a brief natural progress update to that user's linked chat. Omit parentInvestigationId for a first investigation. Include it only when continuing a completed investigation for this exact transaction, using the real ID returned by that successful run; never use a placeholder ID.",
+    "Start an independent manual investigation for one exact transaction owned by the authenticated user and send a brief natural progress update to that user's linked chat. The server returns any prior assessment for this same transaction and evidence sources required for this run.",
   inputSchema: startInvestigationInputSchema,
   outputSchema: startInvestigationOutputSchema,
   execute(input, ctx) {

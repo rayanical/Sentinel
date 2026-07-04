@@ -28,6 +28,28 @@ const result = {
       sourceReference: "PRIVATE REF",
     },
   ],
+  sourceCoverage: [
+    {
+      source: "transaction" as const,
+      status: "queried" as const,
+      rationale: "Reviewed.",
+    },
+    {
+      source: "gmail" as const,
+      status: "queried" as const,
+      rationale: "Searched.",
+    },
+    {
+      source: "calendar" as const,
+      status: "not_relevant" as const,
+      rationale: "Not needed.",
+    },
+    {
+      source: "web" as const,
+      status: "not_relevant" as const,
+      rationale: "Not needed.",
+    },
+  ],
   contradictions: ["PRIVATE CONTRADICTION"],
   missingEvidence: ["PRIVATE MISSING"],
   summary: "PRIVATE SUMMARY",
@@ -70,6 +92,7 @@ function harness(options?: { startError?: Error; completeError?: Error }) {
           paymentChannel: null,
         },
         previousAssessment: null,
+        evidenceRequirements: { calendar: false },
       } as const;
     },
     complete: async (input) => {
