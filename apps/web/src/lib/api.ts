@@ -3,6 +3,9 @@ import {
   plaidLinkTokenResponseSchema,
   plaidSyncResponseSchema,
   profileSettingsSchema,
+  telegramLinkStatusSchema,
+  walletInstallationProvisionSchema,
+  walletInstallationStatusSchema,
 } from "@sentinel/schemas";
 import { webEnv } from "./env";
 
@@ -94,6 +97,12 @@ export function createTelegramLinkCode(token: string) {
   });
 }
 
+export function getTelegramLinkStatus(token: string) {
+  return getJson("/v1/telegram/status", token).then((payload) =>
+    telegramLinkStatusSchema.parse(payload),
+  );
+}
+
 export function getProfileSettings(token: string) {
   return getJson("/v1/profile", token).then((payload) =>
     profileSettingsSchema.parse(payload),
@@ -106,6 +115,25 @@ export function updateProfileTimezone(token: string, timezone: string) {
     method: "PATCH",
     token,
   }).then((payload) => profileSettingsSchema.parse(payload));
+}
+
+export async function getWalletInstallation(token: string) {
+  const payload = (await getJson("/v1/wallet", token)) as {
+    installation: unknown;
+    shortcutDownloadUrl?: string | null;
+  };
+  return {
+    installation: payload.installation
+      ? walletInstallationStatusSchema.parse(payload.installation)
+      : null,
+    shortcutDownloadUrl: payload.shortcutDownloadUrl ?? null,
+  };
+}
+
+export function provisionWalletInstallation(token: string) {
+  return postJson("/v1/wallet", { token }).then((payload) =>
+    walletInstallationProvisionSchema.parse(payload),
+  );
 }
 
 async function postJson<TResponse = unknown>(

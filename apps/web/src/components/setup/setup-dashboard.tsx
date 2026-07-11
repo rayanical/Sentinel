@@ -4,6 +4,7 @@ import { BankSettings } from "./bank-settings";
 import { TelegramSettings } from "./telegram-settings";
 import { TimezoneSettings } from "./timezone-settings";
 import type { AuthSession } from "./types";
+import { WalletTelemetrySettings } from "./wallet-telemetry-settings";
 
 export function SetupDashboard({
   session,
@@ -36,6 +37,7 @@ export function SetupDashboard({
       <BankSettings session={session} />
       <TimezoneSettings session={session} />
       <TelegramSettings session={session} />
+      <WalletTelemetrySettings session={session} />
     </section>
   );
 }

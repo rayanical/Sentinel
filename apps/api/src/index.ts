@@ -8,6 +8,7 @@ import { healthRoutes } from "./routes/health";
 import { internalCalendarRoutes } from "./routes/internal-calendar";
 import { internalGmailRoutes } from "./routes/internal-gmail";
 import { internalInvestigationRoutes } from "./routes/internal-investigations";
+import { internalResearchRoutes } from "./routes/internal-research";
 import { internalTransactionRoutes } from "./routes/internal-transactions";
 import { plaidRoutes } from "./routes/plaid";
 import {
@@ -19,10 +20,15 @@ import { telegramApiRoutes, telegramWebhookRoutes } from "./routes/telegram";
 import { transactionRoutes } from "./routes/transactions";
 import { userContextRoutes } from "./routes/user-context";
 import {
+  walletTelemetryApiRoutes,
+  walletTelemetryWebhookRoutes,
+} from "./routes/wallet-telemetry";
+import {
   getPlaidErrorCode,
   getPlaidErrorMessage,
 } from "./services/plaid-transaction-sync";
 import { drainPlaidWebhookEvents } from "./services/plaid-webhooks";
+import { drainProactiveInvestigations } from "./services/proactive-investigations";
 import type { ApiEnv } from "./types";
 
 export const app = new Hono<ApiEnv>();
@@ -45,14 +51,17 @@ app.route("/v1/plaid", plaidRoutes);
 app.route("/v1/profile", profileRoutes);
 app.route("/v1/transactions", transactionRoutes);
 app.route("/v1/user-context", userContextRoutes);
+app.route("/v1/wallet", walletTelemetryApiRoutes);
 app.route("/v1/agent", agentRoutes);
 app.route("/v1/telegram", telegramApiRoutes);
 app.route("/webhooks/telegram", telegramWebhookRoutes);
 app.route("/webhooks/plaid", plaidWebhookRoutes);
+app.route("/webhooks/wallet", walletTelemetryWebhookRoutes);
 app.route("/internal/plaid/webhooks/process", plaidWebhookProcessorRoutes);
 app.route("/internal/calendar", internalCalendarRoutes);
 app.route("/internal/gmail", internalGmailRoutes);
 app.route("/internal/investigations", internalInvestigationRoutes);
+app.route("/internal/research", internalResearchRoutes);
 app.route("/internal/transactions", internalTransactionRoutes);
 
 app.onError((error, c) => {
@@ -83,9 +92,11 @@ if (import.meta.main) {
     fetch: app.fetch,
   });
   const drainTimer = setInterval(() => {
-    void drainPlaidWebhookEvents().catch((error) => {
-      console.error("Scheduled Plaid webhook drain failed", { error });
-    });
+    void drainPlaidWebhookEvents()
+      .then(() => drainProactiveInvestigations())
+      .catch((error) => {
+        console.error("Scheduled durable work drain failed", { error });
+      });
   }, 60_000);
   drainTimer.unref();
   console.log(`sentinel-api listening on http://localhost:${port}`);

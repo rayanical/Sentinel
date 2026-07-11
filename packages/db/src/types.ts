@@ -99,6 +99,21 @@ export type Database = {
           },
         ];
       };
+      telegram_webhook_updates: {
+        Row: {
+          received_at: string;
+          update_id: number;
+        };
+        Insert: {
+          received_at?: string;
+          update_id: number;
+        };
+        Update: {
+          received_at?: string;
+          update_id?: number;
+        };
+        Relationships: [];
+      };
       conversation_threads: {
         Row: {
           channel: string;
@@ -325,6 +340,54 @@ export type Database = {
             referencedColumns: ["id"];
           },
         ];
+      };
+      proactive_investigation_jobs: {
+        Row: {
+          attempts: number;
+          available_at: string;
+          completed_at: string | null;
+          created_at: string;
+          dedupe_key: string;
+          delivered_at: string | null;
+          delivery_status: string;
+          failure_code: string | null;
+          id: string;
+          investigation_id: string | null;
+          lease_expires_at: string | null;
+          lease_token: string | null;
+          plaid_item_id: string;
+          result_message: string | null;
+          started_at: string | null;
+          status: string;
+          transaction_id: string;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          attempts?: number;
+          available_at?: string;
+          completed_at?: string | null;
+          created_at?: string;
+          dedupe_key: string;
+          delivered_at?: string | null;
+          delivery_status?: string;
+          failure_code?: string | null;
+          id?: string;
+          investigation_id?: string | null;
+          lease_expires_at?: string | null;
+          lease_token?: string | null;
+          plaid_item_id: string;
+          result_message?: string | null;
+          started_at?: string | null;
+          status?: string;
+          transaction_id: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["proactive_investigation_jobs"]["Insert"]
+        >;
+        Relationships: [];
       };
       plaid_item_secrets: {
         Row: {
@@ -700,6 +763,92 @@ export type Database = {
           },
         ];
       };
+      wallet_installations: {
+        Row: {
+          created_at: string;
+          enabled: boolean;
+          id: string;
+          last_event_at: string | null;
+          secret_hash: string;
+          updated_at: string;
+          user_id: string;
+        };
+        Insert: {
+          created_at?: string;
+          enabled?: boolean;
+          id?: string;
+          last_event_at?: string | null;
+          secret_hash: string;
+          updated_at?: string;
+          user_id: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["wallet_installations"]["Insert"]
+        >;
+        Relationships: [];
+      };
+      wallet_events: {
+        Row: {
+          amount: number;
+          card_label: string | null;
+          currency: string | null;
+          device_locked: boolean | null;
+          city: string | null;
+          country: string | null;
+          event_key: string;
+          id: string;
+          installation_id: string;
+          geocode_provider: string | null;
+          geocoded_at: string | null;
+          latitude: number | null;
+          longitude: number | null;
+          matched_transaction_id: string | null;
+          merchant: string | null;
+          neighborhood: string | null;
+          metadata: Json;
+          network_ip: string | null;
+          network_ssid: string | null;
+          occurred_at: string;
+          place_label: string | null;
+          postal_code: string | null;
+          received_at: string;
+          shortcut_version: number | null;
+          region: string | null;
+          user_id: string;
+        };
+        Insert: {
+          amount: number;
+          card_label?: string | null;
+          currency?: string | null;
+          device_locked?: boolean | null;
+          city?: string | null;
+          country?: string | null;
+          event_key: string;
+          id?: string;
+          installation_id: string;
+          geocode_provider?: string | null;
+          geocoded_at?: string | null;
+          latitude?: number | null;
+          longitude?: number | null;
+          matched_transaction_id?: string | null;
+          merchant?: string | null;
+          neighborhood?: string | null;
+          metadata?: Json;
+          network_ip?: string | null;
+          network_ssid?: string | null;
+          occurred_at: string;
+          place_label?: string | null;
+          postal_code?: string | null;
+          received_at?: string;
+          shortcut_version?: number | null;
+          region?: string | null;
+          user_id: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["wallet_events"]["Insert"]
+        >;
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -734,7 +883,22 @@ export type Database = {
           user_id: string;
         }[];
       };
+      claim_proactive_investigation_job: {
+        Args: {
+          p_job_id: string;
+          p_lease_expires_at: string;
+          p_lease_token: string;
+        };
+        Returns: Database["public"]["Tables"]["proactive_investigation_jobs"]["Row"][];
+      };
       query_transactions_private: {
+        Args: {
+          p_query: Json;
+          p_user_id: string;
+        };
+        Returns: Json;
+      };
+      query_transaction_cash_flow_private: {
         Args: {
           p_query: Json;
           p_user_id: string;

@@ -1,0 +1,49 @@
+import { z } from "zod";
+
+export const walletTelemetryPayloadSchema = z
+  .object({
+    amount: z.unknown().refine((value) => value != null, "Amount is required"),
+    card: z.unknown().optional().nullable(),
+    currency: z.string().trim().length(3).toUpperCase().optional(),
+    eventId: z.string().trim().min(1).max(128).optional(),
+    ip: z.unknown().optional().nullable(),
+    isLocked: z.unknown().optional(),
+    latitude: z.unknown().optional(),
+    longitude: z.unknown().optional(),
+    merchant: z.unknown().optional().nullable(),
+    shortcutVersion: z
+      .union([z.number().int().positive(), z.string()])
+      .optional(),
+    ssid: z.unknown().optional().nullable(),
+    timestamp: z
+      .unknown()
+      .refine((value) => value != null, "Timestamp is required"),
+  })
+  .passthrough();
+
+export const walletInstallationStatusSchema = z.object({
+  enabled: z.boolean(),
+  id: z.uuid(),
+  latestEvent: z
+    .object({
+      amount: z.number(),
+      card: z.string().nullable(),
+      currency: z.string().nullable(),
+      merchant: z.string().nullable(),
+      occurredAt: z.string(),
+      placeLabel: z.string().nullable(),
+      receivedAt: z.string(),
+    })
+    .nullable(),
+  shortcutDownloadUrl: z.url().nullable(),
+});
+
+export const walletInstallationProvisionSchema =
+  walletInstallationStatusSchema.extend({
+    endpoint: z.url(),
+    secret: z.string().min(32),
+  });
+
+export type WalletTelemetryPayload = z.infer<
+  typeof walletTelemetryPayloadSchema
+>;

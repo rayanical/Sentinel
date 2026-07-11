@@ -2,7 +2,7 @@ import type { Database } from "@sentinel/db";
 import { profileTimezoneSchema } from "@sentinel/schemas";
 import type { SupabaseClient } from "@supabase/supabase-js";
 
-export const DEFAULT_TIMEZONE = "UTC";
+export const DEFAULT_TIMEZONE = "America/New_York";
 
 type ServiceClient = SupabaseClient<Database>;
 

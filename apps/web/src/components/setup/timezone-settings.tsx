@@ -7,6 +7,16 @@ import { Status } from "./status";
 import type { AuthSession } from "./types";
 import { detectDeviceTimezone, getErrorMessage } from "./utils";
 
+const TIMEZONE_OPTIONS = [
+  { label: "Pacific Time (PT)", value: "America/Los_Angeles" },
+  { label: "Mountain Time (MT)", value: "America/Denver" },
+  { label: "Central Time (CT)", value: "America/Chicago" },
+  { label: "Eastern Time (ET)", value: "America/New_York" },
+  { label: "Alaska Time (AKT)", value: "America/Anchorage" },
+  { label: "Hawaii Time (HT)", value: "Pacific/Honolulu" },
+  { label: "UTC", value: "UTC" },
+] as const;
+
 export function TimezoneSettings({
   session,
 }: Readonly<{ session: AuthSession }>) {
@@ -72,14 +82,21 @@ export function TimezoneSettings({
       <label className="block text-sm font-medium" htmlFor="timezone">
         Timezone
       </label>
-      <input
+      <select
         className="h-10 w-full rounded-md border border-border px-3"
         id="timezone"
         onChange={(event) => setTimezoneDraft(event.target.value)}
-        placeholder="America/Los_Angeles"
-        spellCheck={false}
         value={timezone}
-      />
+      >
+        {!TIMEZONE_OPTIONS.some((option) => option.value === timezone) ? (
+          <option value={timezone}>{timezone}</option>
+        ) : null}
+        {TIMEZONE_OPTIONS.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
       {deviceTimezone ? (
         <p className="text-sm text-muted-foreground">
           Device timezone: {deviceTimezone}

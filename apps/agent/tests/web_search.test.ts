@@ -1,122 +1,84 @@
 import { describe, expect, test } from "bun:test";
-import type { TavilySearchResponse } from "@tavily/core";
-import {
-  sanitizeSearchResponse,
-  searchPublicWeb,
-  webSearchInputSchema,
-} from "../agent/tools/web_search";
+import { publicResearchInputSchema } from "@sentinel/schemas";
+import { searchPublicResearch } from "../agent/lib/research_helpers";
 
-function response(
-  results: TavilySearchResponse["results"],
-): TavilySearchResponse {
-  return {
-    images: [],
-    query: "benchmark",
-    requestId: "request-1",
-    responseTime: 0.1,
-    results,
-  };
-}
+const userId = "00000000-0000-4000-8000-000000000001";
+const auth = {
+  authenticator: "jwt-hmac",
+  issuer: "sentinel-api",
+  principalType: "service",
+  subject: userId,
+};
+const secret = "a-secure-test-secret-that-is-long-enough";
 
-describe("web search validation", () => {
-  test("bounds query length and result count", () => {
-    expect(() =>
-      webSearchInputSchema.parse({ query: "x".repeat(301) }),
-    ).toThrow();
-    expect(() =>
-      webSearchInputSchema.parse({ maxResults: 6, query: "valid query" }),
-    ).toThrow();
-  });
-});
-
-describe("sanitizeSearchResponse", () => {
-  test("returns bounded citation evidence without raw fields", () => {
-    const output = sanitizeSearchResponse(
-      "US weekly consumer spending benchmark",
-      response([
-        {
-          content: `  useful\n\n evidence ${"x".repeat(2_000)}  `,
-          publishedDate: "2026-01-02",
-          rawContent: "private full page body",
-          score: 4,
-          title: ` Source   title ${"y".repeat(300)}`,
-          url: "https://example.gov/report",
-        },
-        {
-          content: "bad URL",
-          publishedDate: "",
-          score: 0.4,
-          title: "Invalid",
-          url: "javascript:alert(1)",
-        },
-      ]),
-    );
-
-    expect(output.results).toHaveLength(1);
-    expect(output.results[0]?.snippet.length).toBeLessThanOrEqual(1_200);
-    expect(output.results[0]?.title.length).toBeLessThanOrEqual(200);
-    expect(output.results[0]?.score).toBe(1);
-    expect(output.results[0]).not.toHaveProperty("rawContent");
-  });
-});
-
-describe("searchPublicWeb", () => {
-  test("requires an explicitly configured API key", async () => {
-    await expect(
-      searchPublicWeb({ query: "US consumer spending" }, {}),
-    ).rejects.toThrow("Public web research is not configured");
-  });
-
-  test("owns safe Tavily options and returns sanitized evidence", async () => {
-    let options: Record<string, unknown> | undefined;
-    const output = await searchPublicWeb(
+describe("thin public research tool", () => {
+  test("posts validated input to Hono with trusted identity and session", async () => {
+    let request: Request | undefined;
+    const output = await searchPublicResearch(
       {
-        maxResults: 2,
-        query: "US weekly household spending benchmark",
-        timeRange: "year",
+        mode: "general",
+        progressMessage: "I’m checking that benchmark.",
+        query: "US household spending benchmark",
         topic: "finance",
+        maxResults: 3,
       },
+      auth,
+      "eve-session",
       {
-        apiKey: "test-key",
-        search: async (_query, receivedOptions) => {
-          options = receivedOptions;
-          return response([
-            {
-              content: "A concise benchmark.",
-              publishedDate: "2025-12-01",
-              score: 0.8,
-              title: "Official report",
-              url: "https://example.gov/report",
-            },
-          ]);
+        env: {
+          SENTINEL_AGENT_AUTH_SECRET: secret,
+          SENTINEL_API_URL: "http://sentinel-api.test",
+        },
+        fetch: async (input, init) => {
+          request = new Request(input, init);
+          return Response.json({
+            mode: "general",
+            query: "US household spending benchmark",
+            results: [],
+          });
         },
       },
     );
 
-    expect(options).toEqual({
-      includeAnswer: false,
-      includeImages: false,
-      includeRawContent: false,
-      maxResults: 2,
-      searchDepth: "basic",
-      timeRange: "year",
-      timeout: 8_000,
+    expect(request?.url).toBe(
+      "http://sentinel-api.test/internal/research/search",
+    );
+    expect(request?.headers.get("X-Eve-Session-Id")).toBe("eve-session");
+    expect(request?.headers.get("Authorization")).toStartWith("Bearer ");
+    expect(await request?.json()).toEqual({
+      maxResults: 3,
+      mode: "general",
+      progressMessage: "I’m checking that benchmark.",
+      query: "US household spending benchmark",
       topic: "finance",
     });
-    expect(output.results[0]?.url).toBe("https://example.gov/report");
+    expect(output.results).toEqual([]);
   });
 
-  test("hides Tavily failures behind a safe error", async () => {
-    await expect(
-      searchPublicWeb(
-        { query: "US consumer spending" },
-        {
-          apiKey: "test-key",
-          search: async () => {
-            throw new Error("secret upstream details");
-          },
-        },
-      ),
-    ).rejects.toThrow("Public web research is temporarily unavailable");
+  test("requires investigation mode to use a bounded objective", () => {
+    expect(
+      publicResearchInputSchema.safeParse({
+        investigationId: crypto.randomUUID(),
+        mode: "investigation",
+        objective: "merchant_legitimacy",
+      }).success,
+    ).toBeTrue();
+    expect(
+      publicResearchInputSchema.safeParse({
+        investigationId: crypto.randomUUID(),
+        mode: "investigation",
+        objective: "search this private descriptor and amount",
+      }).success,
+    ).toBeFalse();
+  });
+
+  test("contains no Tavily provider import or API key access", async () => {
+    const tool = await Bun.file(
+      new URL("../agent/tools/web_search.ts", import.meta.url),
+    ).text();
+    const helper = await Bun.file(
+      new URL("../agent/lib/research_helpers.ts", import.meta.url),
+    ).text();
+    expect(tool + helper).not.toMatch(/@tavily|TAVILY_API_KEY/);
   });
 });

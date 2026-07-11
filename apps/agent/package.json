@@ -16,7 +16,6 @@
     "@sentinel/core": "workspace:*",
     "@sentinel/db": "workspace:*",
     "@sentinel/schemas": "workspace:*",
-    "@tavily/core": "^0.7.6",
     "@vercel/sandbox": "latest",
     "eve": "0.13.4",
     "just-bash": "^3.0.2",

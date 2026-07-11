@@ -104,6 +104,7 @@ declare
   first_page jsonb;
   second_page jsonb;
   aggregates jsonb;
+  cash_flow jsonb;
   row_data jsonb;
 begin
   if has_function_privilege('anon', 'public.query_transactions_private(uuid,jsonb)', 'execute') then
@@ -256,6 +257,21 @@ begin
     where item->>'currency' = 'USD' and (item->>'total')::numeric = 0.3
   ) then
     raise exception 'Postgres numeric total was not preserved: %', aggregates;
+  end if;
+
+  cash_flow := public.query_transaction_cash_flow_private(
+    '10000000-0000-4000-8000-000000000001',
+    '{"operation":"cash_flow","filters":{"merchant":"Signed","from":"2026-06-10","to":"2026-06-11"}}'
+  );
+  row_data := cash_flow->'rows'->0;
+  if jsonb_array_length(cash_flow->'rows') <> 1
+     or row_data->>'currency' <> 'USD'
+     or (row_data->>'spent')::numeric <> 28.34
+     or (row_data->>'received')::numeric <> 800
+     or (row_data->>'net')::numeric <> 771.66
+     or (row_data->>'grossMovement')::numeric <> 828.34
+     or row_data->'display'->>'net' <> '771.66' then
+    raise exception 'cash flow did not preserve exact Plaid semantics: %', cash_flow;
   end if;
 
   aggregates := public.query_transactions_private(

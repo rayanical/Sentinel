@@ -61,6 +61,11 @@ const rpcListResultSchema = z.object({
 const rpcAggregateResultSchema = z.object({
   rows: z.array(rpcAggregateRowSchema).max(101),
 });
+const rpcCashFlowRowSchema =
+  transactionQueryResultSchema.shape.cashFlow.unwrap().element;
+const rpcCashFlowResultSchema = z.object({
+  rows: z.array(rpcCashFlowRowSchema).max(20),
+});
 
 export async function queryTransactions(input: {
   cursorSecret: string;
@@ -74,7 +79,7 @@ export async function queryTransactions(input: {
   const timezone = await getUserTimezone(input.supabase, input.userId);
   const dateRange = resolveDateRange(
     query.filters.dateRange ??
-      (query.operation === "aggregate"
+      (query.operation === "aggregate" || query.operation === "cash_flow"
         ? { preset: "last_30_days" as const }
         : undefined),
     timezone,
@@ -90,7 +95,11 @@ export async function queryTransactions(input: {
   );
   if (keyset) effectiveQuery.keyset = keyset;
 
-  const request = input.supabase.rpc("query_transactions_private", {
+  const rpcName =
+    query.operation === "cash_flow"
+      ? "query_transaction_cash_flow_private"
+      : "query_transactions_private";
+  const request = input.supabase.rpc(rpcName, {
     p_query: effectiveQuery as Json,
     p_user_id: input.userId,
   });
@@ -100,6 +109,20 @@ export async function queryTransactions(input: {
     ? request.abortSignal(input.signal)
     : request);
   if (error) throw new Error("Transaction query failed", { cause: error });
+
+  if (query.operation === "cash_flow") {
+    const parsed = rpcCashFlowResultSchema.parse(data);
+    return transactionQueryResultSchema.parse({
+      cashFlow: parsed.rows,
+      page: { hasMore: false, returned: parsed.rows.length },
+      summary: {
+        currency:
+          parsed.rows.length === 1 ? (parsed.rows[0]?.currency ?? null) : null,
+        dateRange,
+        humanLabel: `${parsed.rows.length} currency-aware cash-flow summaries`,
+      },
+    });
+  }
 
   if (query.operation === "aggregate") {
     const parsed = rpcAggregateResultSchema.parse(data);
@@ -206,17 +229,20 @@ function buildRpcQuery(query: TransactionQuery, dateRange?: ResolvedRange) {
     filters: { ...filters, from: dateRange?.from, to: dateRange?.to },
     limit: query.limit,
     operation: query.operation,
-    sort: query.sort ?? {
-      direction: "descending" as const,
-      field: "date" as const,
-    },
+    sort:
+      query.operation === "cash_flow"
+        ? undefined
+        : (query.sort ?? {
+            direction: "descending" as const,
+            field: "date" as const,
+          }),
   } as {
     aggregate?: TransactionQuery["aggregate"];
     filters: Record<string, unknown>;
     keyset?: { id: string; sortValue: string };
     limit: number;
     operation: TransactionQuery["operation"];
-    sort: NonNullable<TransactionQuery["sort"]>;
+    sort?: NonNullable<TransactionQuery["sort"]>;
   };
 }
 

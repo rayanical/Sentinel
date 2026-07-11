@@ -100,8 +100,8 @@ function harness(options?: { startError?: Error; completeError?: Error }) {
       if (options?.completeError) throw options.completeError;
       return { investigationId, status: "needs_user", result } as const;
     },
-    notifyStarted: async (_supabase, userId, progressMessage) => {
-      notifications.push({ progressMessage, userId });
+    notifyStarted: async (_supabase, userId, sessionId, progressMessage) => {
+      notifications.push({ progressMessage, sessionId, userId });
       return true;
     },
   });
@@ -117,6 +117,7 @@ describe("internal investigation routes", () => {
       headers: {
         Authorization: await auth("trusted-user"),
         "Content-Type": "application/json",
+        "X-Eve-Session-Id": "telegram-session",
       },
       body: JSON.stringify({
         transactionId,
@@ -128,6 +129,7 @@ describe("internal investigation routes", () => {
     expect(h.notifications).toEqual([
       {
         progressMessage: "Give me a moment — I’m checking this one.",
+        sessionId: "telegram-session",
         userId: "trusted-user",
       },
     ]);
@@ -138,6 +140,72 @@ describe("internal investigation routes", () => {
     expect(JSON.stringify(h.logs[1])).not.toContain(
       "Give me a moment — I’m checking this one.",
     );
+  });
+
+  test("keeps progress silent for a fresh proactive Eve session", async () => {
+    process.env.SENTINEL_AGENT_AUTH_SECRET = secret;
+    const logs: Record<string, unknown>[] = [];
+    const threadQuery = {
+      select: () => threadQuery,
+      eq: () => threadQuery,
+      contains: () => threadQuery,
+      limit: () => threadQuery,
+      maybeSingle: async () => ({ data: null, error: null }),
+    };
+    const app = createInternalInvestigationRoutes({
+      createSupabase: () =>
+        ({
+          from: (table: string) =>
+            table === "conversation_threads"
+              ? threadQuery
+              : {
+                  insert: async (value: Record<string, unknown>) => {
+                    logs.push(value);
+                    return { error: null };
+                  },
+                },
+        }) as never,
+      start: async () => ({
+        investigationId,
+        status: "running",
+        transaction: {
+          id: transactionId,
+          account: { id: transactionId, name: "Checking", mask: "1234" },
+          merchant: "Merchant",
+          name: "Merchant",
+          plaidAmount: 12,
+          amount: 12,
+          direction: "outflow",
+          currency: "USD",
+          date: "2026-07-01",
+          datetime: null,
+          pending: false,
+          category: [],
+          paymentChannel: null,
+        },
+        previousAssessment: null,
+        evidenceRequirements: { calendar: false },
+      }),
+    });
+
+    const response = await app.request("/start", {
+      method: "POST",
+      headers: {
+        Authorization: await auth("trusted-user"),
+        "Content-Type": "application/json",
+        "X-Eve-Session-Id": "fresh-proactive-session",
+      },
+      body: JSON.stringify({
+        transactionId,
+        progressMessage: "This should stay silent.",
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(logs[1]).toMatchObject({
+      action: "agent.investigation.progress_sent",
+      metadata: { sent: false },
+    });
   });
 
   test("binds trusted identity and never audits private evidence", async () => {

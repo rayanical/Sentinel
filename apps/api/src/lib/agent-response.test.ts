@@ -89,6 +89,87 @@ describe("respondToAgentMessage", () => {
     expect(second.reply).toBe("Hey, how can I help?");
   });
 
+  test("publishes session state before Eve begins tool work", async () => {
+    const order: string[] = [];
+    const fake = createClient({
+      message: "Done",
+      sessionId: "eve-session-progress",
+      status: "waiting",
+    });
+    const originalSend = fake.client.session;
+    fake.client.session = (state) => {
+      const session = originalSend(state);
+      return {
+        ...session,
+        async send(input) {
+          order.push("send");
+          return session.send(input);
+        },
+      };
+    };
+
+    await respondToAgentMessage(
+      {
+        messageText: "Check the latest news",
+        onSessionState: async () => {
+          order.push("state");
+        },
+        userId: "00000000-0000-4000-8000-000000000001",
+      },
+      fake.client,
+    );
+
+    expect(order).toEqual(["state", "send"]);
+  });
+
+  test("serializes concurrent Eve executions", async () => {
+    const events: string[] = [];
+    let releaseFirst: () => void = () => undefined;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const client = (label: string, gate?: Promise<void>): EveClient => ({
+      session: () => ({
+        state: {
+          continuationToken: label,
+          sessionId: label,
+          streamIndex: 1,
+        },
+        async send() {
+          events.push(`${label}:start`);
+          await gate;
+          events.push(`${label}:end`);
+          return {
+            async result() {
+              return { message: label, sessionId: label, status: "waiting" };
+            },
+          };
+        },
+      }),
+    });
+
+    const first = respondToAgentMessage(
+      { messageText: "first", userId: crypto.randomUUID() },
+      client("first", firstGate),
+    );
+    await Promise.resolve();
+    const second = respondToAgentMessage(
+      { messageText: "second", userId: crypto.randomUUID() },
+      client("second"),
+    );
+    await Bun.sleep(5);
+    expect(events).toEqual(["first:start"]);
+
+    releaseFirst();
+    await Promise.all([first, second]);
+    expect(events).toEqual([
+      "first:start",
+      "first:end",
+      "second:start",
+      "second:end",
+    ]);
+  });
+
   test("throws a useful error when Eve returns no final message", async () => {
     const fake = createClient({
       message: undefined,

@@ -76,7 +76,7 @@ export const transactionQuerySchema = z
           .optional(),
       })
       .default({}),
-    operation: z.enum(["list", "aggregate"]),
+    operation: z.enum(["list", "aggregate", "cash_flow"]),
     aggregate: z
       .object({
         metrics: z
@@ -112,6 +112,34 @@ export const transactionQuerySchema = z
         code: "custom",
         message: "Aggregate options are only valid for aggregate queries",
         path: ["aggregate"],
+      });
+    }
+    if (value.operation === "cash_flow" && value.aggregate) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Aggregate options are not valid for cash-flow queries",
+        path: ["aggregate"],
+      });
+    }
+    if (value.operation === "cash_flow" && value.filters.direction) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Cash-flow queries calculate both directions",
+        path: ["filters", "direction"],
+      });
+    }
+    if (value.operation === "cash_flow" && value.sort) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Sorting is not valid for cash-flow queries",
+        path: ["sort"],
+      });
+    }
+    if (value.operation === "cash_flow" && value.cursor) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Cursors are not valid for cash-flow queries",
+        path: ["cursor"],
       });
     }
     if (value.operation === "aggregate" && value.cursor) {
@@ -153,6 +181,9 @@ const safeLocationSchema = z
     country: z.string().optional(),
   })
   .optional();
+
+const exactMoneySchema = z.string().regex(/^-?\d+(?:\.\d+)?$/);
+const displayMoneySchema = z.string().regex(/^-?\d+\.\d{2}$/);
 
 export const transactionQueryResultSchema = z.object({
   summary: z.object({
@@ -203,6 +234,24 @@ export const transactionQueryResultSchema = z.object({
         maximum: z.number().optional(),
       }),
     )
+    .optional(),
+  cashFlow: z
+    .array(
+      z.object({
+        currency: z.string(),
+        spent: exactMoneySchema,
+        received: exactMoneySchema,
+        net: exactMoneySchema,
+        grossMovement: exactMoneySchema,
+        display: z.object({
+          spent: displayMoneySchema,
+          received: displayMoneySchema,
+          net: displayMoneySchema,
+          grossMovement: displayMoneySchema,
+        }),
+      }),
+    )
+    .max(20)
     .optional(),
   calculation: z
     .object({

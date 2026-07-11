@@ -25,9 +25,8 @@ const AGENT_UNAVAILABLE_REPLY =
 type SupabaseServiceClient = ReturnType<typeof createSupabaseServiceClient>;
 type TelegramMessage = NonNullable<TelegramUpdate["message"]>;
 
-export const telegramApiRoutes = new Hono<ApiEnv>().post(
-  "/link-code",
-  async (c) => {
+export const telegramApiRoutes = new Hono<ApiEnv>()
+  .post("/link-code", async (c) => {
     const userId = c.get("userId");
     const supabase = createSupabaseServiceClient();
 
@@ -53,8 +52,24 @@ export const telegramApiRoutes = new Hono<ApiEnv>().post(
       },
       201,
     );
-  },
-);
+  })
+  .get("/status", async (c) => {
+    const supabase = createSupabaseServiceClient();
+    const { data, error } = await supabase
+      .from("telegram_links")
+      .select("first_name, last_name, linked_at, telegram_chat_id, username")
+      .eq("user_id", c.get("userId"))
+      .is("revoked_at", null)
+      .maybeSingle();
+    if (error) throw error;
+    return c.json({
+      connected: data?.telegram_chat_id != null,
+      firstName: data?.first_name ?? null,
+      lastName: data?.last_name ?? null,
+      linkedAt: data?.linked_at ?? null,
+      username: data?.username ?? null,
+    });
+  });
 
 export const telegramWebhookRoutes = new Hono<ApiEnv>().post("/", async (c) => {
   if (!isValidTelegramSecret(c.req.header("x-telegram-bot-api-secret-token"))) {
@@ -94,6 +109,14 @@ export const telegramWebhookRoutes = new Hono<ApiEnv>().post("/", async (c) => {
   }
 
   const supabase = createSupabaseServiceClient();
+  const claimed = await claimTelegramUpdate(supabase, update.update_id);
+  if (!claimed) {
+    return c.json({
+      ok: true,
+      status: "duplicate",
+      updateId: update.update_id,
+    });
+  }
   const linkCode = extractLinkCode(message.text);
 
   if (linkCode) {
@@ -172,6 +195,7 @@ export const telegramWebhookRoutes = new Hono<ApiEnv>().post("/", async (c) => {
     response = await respondToAgentMessage({
       eveSessionState: getEveSessionState(thread.metadata),
       messageText: message.text,
+      onSessionState: (state) => saveEveSessionState(supabase, thread, state),
       userId: link.user_id,
     });
   } catch {
@@ -237,6 +261,18 @@ export const telegramWebhookRoutes = new Hono<ApiEnv>().post("/", async (c) => {
     updateId: update.update_id,
   });
 });
+
+async function claimTelegramUpdate(
+  supabase: SupabaseServiceClient,
+  updateId: number,
+) {
+  const { error } = await supabase
+    .from("telegram_webhook_updates")
+    .insert({ update_id: updateId });
+  if (!error) return true;
+  if (error.code === "23505") return false;
+  throw error;
+}
 
 function generateLinkCode() {
   let code = "";
@@ -306,6 +342,14 @@ async function upsertPendingTelegramLink(
   const existing = await getActiveTelegramLinkForUser(supabase, input.userId);
 
   if (existing) {
+    if (existing.telegram_chat_id != null) {
+      const { error: revokeError } = await supabase
+        .from("telegram_links")
+        .update({ revoked_at: new Date().toISOString() })
+        .eq("id", existing.id);
+      if (revokeError) throw revokeError;
+      return insertPendingTelegramLink(supabase, input);
+    }
     const { data, error } = await supabase
       .from("telegram_links")
       .update({
@@ -323,6 +367,13 @@ async function upsertPendingTelegramLink(
     return data;
   }
 
+  return insertPendingTelegramLink(supabase, input);
+}
+
+async function insertPendingTelegramLink(
+  supabase: SupabaseServiceClient,
+  input: { expiresAt: string; linkCodeHash: string; userId: string },
+) {
   const { data, error } = await supabase
     .from("telegram_links")
     .insert({
@@ -393,7 +444,7 @@ async function getActiveTelegramLinkForUser(
 ) {
   const { data, error } = await supabase
     .from("telegram_links")
-    .select("id")
+    .select("id, telegram_chat_id")
     .eq("user_id", userId)
     .is("revoked_at", null)
     .maybeSingle();

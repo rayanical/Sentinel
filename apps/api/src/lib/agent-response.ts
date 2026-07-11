@@ -13,7 +13,12 @@ interface EveTurnResult {
 }
 
 type EveSessionState = NonNullable<AgentRespondRequest["eveSessionState"]>;
-type AgentTurnInput = AgentRespondRequest & { userId: string };
+type AgentTurnInput = AgentRespondRequest & {
+  onSessionState?: (state: EveSessionState) => Promise<void>;
+  userId: string;
+};
+
+let eveExecutionTail = Promise.resolve();
 
 export interface EveClient {
   session(state?: EveSessionState): {
@@ -40,13 +45,28 @@ async function createEveClient(userId: string): Promise<EveClient> {
   });
 }
 
+export async function respondToFreshAgentSession(input: {
+  messageText: string;
+  userId: string;
+}) {
+  return respondToAgentMessage(input);
+}
+
 export async function respondToAgentMessage(
   input: AgentTurnInput,
   client?: EveClient,
 ): Promise<AgentRespondResponse> {
+  const previousExecution = eveExecutionTail;
+  let releaseExecution: () => void = () => undefined;
+  eveExecutionTail = new Promise<void>((resolve) => {
+    releaseExecution = resolve;
+  });
+
+  await previousExecution;
   try {
     const eveClient = client ?? (await createEveClient(input.userId));
     const session = eveClient.session(input.eveSessionState);
+    await input.onSessionState?.(session.state);
     const response = await session.send({
       message: input.messageText,
       signal: new AbortController().signal,
@@ -70,5 +90,7 @@ export async function respondToAgentMessage(
     throw new Error("Eve could not generate a Telegram response", {
       cause: error,
     });
+  } finally {
+    releaseExecution();
   }
 }

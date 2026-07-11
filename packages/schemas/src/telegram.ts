@@ -30,4 +30,12 @@ export const telegramUpdateSchema = z.object({
   edited_message: telegramMessageSchema.optional(),
 });
 
+export const telegramLinkStatusSchema = z.object({
+  connected: z.boolean(),
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
+  linkedAt: z.string().nullable(),
+  username: z.string().nullable(),
+});
+
 export type TelegramUpdate = z.infer<typeof telegramUpdateSchema>;

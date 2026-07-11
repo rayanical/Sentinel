@@ -4,6 +4,7 @@ const sentMessages: Array<{ chatId: number; text: string }> = [];
 const auditLogs: Array<Record<string, unknown>> = [];
 let supabaseCreations = 0;
 let rpcResult: Array<{ id: string; user_id: string }> = [];
+const claimedUpdates = new Set<number>();
 
 mock.module("../lib/telegram", () => ({
   async sendTelegramMessage(chatId: number, text: string) {
@@ -32,6 +33,7 @@ beforeEach(() => {
   auditLogs.length = 0;
   supabaseCreations = 0;
   rpcResult = [];
+  claimedUpdates.clear();
   delete process.env.TELEGRAM_WEBHOOK_SECRET;
 });
 
@@ -101,6 +103,25 @@ describe("Telegram webhook privacy boundary", () => {
     expect(failed).toBeDefined();
     expect(JSON.stringify(failed)).not.toContain("upstream failure");
   });
+
+  test("acknowledges a retried update without processing it twice", async () => {
+    const first = await telegramWebhookRoutes.request("/", {
+      body: JSON.stringify(update("private")),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+    expect(first.status).toBe(200);
+
+    const messagesAfterFirst = sentMessages.length;
+    const second = await telegramWebhookRoutes.request("/", {
+      body: JSON.stringify(update("private")),
+      headers: { "Content-Type": "application/json" },
+      method: "POST",
+    });
+
+    expect(await second.json()).toMatchObject({ status: "duplicate" });
+    expect(sentMessages).toHaveLength(messagesAfterFirst);
+  });
 });
 
 function update(chatType: string, text = "hi") {
@@ -122,6 +143,17 @@ function createFakeSupabase() {
       return { data: rpcResult, error: null };
     },
     from(table: string) {
+      if (table === "telegram_webhook_updates") {
+        return {
+          insert: async ({ update_id }: { update_id: number }) => {
+            if (claimedUpdates.has(update_id)) {
+              return { error: { code: "23505" } };
+            }
+            claimedUpdates.add(update_id);
+            return { error: null };
+          },
+        };
+      }
       if (table === "telegram_links") {
         const builder = {
           eq: () => builder,

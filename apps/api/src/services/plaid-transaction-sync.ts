@@ -3,6 +3,7 @@ import type { Json, TablesInsert, TablesUpdate } from "@sentinel/db";
 import type { PlaidApi } from "plaid";
 import { createPlaidClient } from "../lib/plaid";
 import { createSupabaseServiceClient } from "../lib/supabase";
+import { enqueueProactiveInvestigations } from "./proactive-investigations";
 
 const SYNC_LOCK_SECONDS = 300;
 const MAX_PAGINATION_RESTARTS = 3;
@@ -54,6 +55,7 @@ export type PlaidSyncResult = {
   modified: number;
   removed: number;
   requestIds: string[];
+  proactiveJobs: number;
 };
 
 type PlaidSyncPage = {
@@ -76,6 +78,8 @@ export class PlaidSyncBusyError extends Error {
 export async function syncPlaidItem(
   itemId: string,
   dependencies: {
+    enqueueProactive?: typeof enqueueProactiveInvestigations;
+    incrementalWebhook?: boolean;
     plaid?: Pick<PlaidApi, "transactionsSync">;
     supabase?: SupabaseServiceClient;
   } = {},
@@ -90,6 +94,8 @@ export async function syncPlaidItem(
   }
 
   try {
+    const hadCursor = item.sync_cursor !== null;
+    const addedTransactionIds = new Set<string>();
     const accessToken = await getAccessToken(supabase, item.id);
     const reconciliation = await reconcilePlaidTransactionPages({
       accessToken,
@@ -103,11 +109,29 @@ export async function syncPlaidItem(
           removed: page.removed,
           userId: item.user_id,
         });
+        for (const transaction of page.added) {
+          addedTransactionIds.add(transaction.transaction_id);
+        }
         await renewSyncLease(supabase, item.id, lockToken);
       },
       plaid,
     });
 
+    // Persist the idempotent outbox before advancing the cursor. A failed
+    // enqueue leaves the old cursor available for a lossless webhook retry.
+    const proactiveJobs = shouldEnqueueProactiveSync(
+      hadCursor,
+      dependencies.incrementalWebhook,
+    )
+      ? await (dependencies.enqueueProactive ?? enqueueProactiveInvestigations)(
+          {
+            plaidItemId: item.id,
+            supabase,
+            transactionIds: [...addedTransactionIds],
+            userId: item.user_id,
+          },
+        )
+      : 0;
     await completeSyncLease(supabase, {
       cursor: reconciliation.nextCursor,
       itemId: item.id,
@@ -126,6 +150,7 @@ export async function syncPlaidItem(
       ...reconciliation.totals,
       itemId: item.id,
       requestIds: reconciliation.requestIds,
+      proactiveJobs,
     };
   } catch (error) {
     await recordSyncFailure(supabase, item, error);
@@ -133,6 +158,13 @@ export async function syncPlaidItem(
   } finally {
     await releaseSyncLease(supabase, item.id, lockToken);
   }
+}
+
+export function shouldEnqueueProactiveSync(
+  hadCursor: boolean,
+  incrementalWebhook = false,
+) {
+  return hadCursor && incrementalWebhook;
 }
 
 export async function reconcilePlaidTransactionPages(input: {
@@ -406,6 +438,14 @@ async function persistSyncPage(
     plaidItemId: input.itemId,
     userId: input.userId,
   });
+  await markSupersededPendingTransactions(
+    supabase,
+    [...input.added, ...input.modified],
+    {
+      plaidItemId: input.itemId,
+      userId: input.userId,
+    },
+  );
   await markRemovedTransactions(supabase, input.removed, input.userId);
 }
 
@@ -555,6 +595,49 @@ async function markRemovedTransactions(
     .update({ removed_at: new Date().toISOString() })
     .eq("user_id", userId)
     .in("plaid_transaction_id", ids);
+
+  if (error) {
+    throw error;
+  }
+}
+
+export function getSupersededPendingTransactionIds(
+  transactions: Array<{
+    pending?: boolean | null;
+    pending_transaction_id?: string | null;
+  }>,
+) {
+  return [
+    ...new Set(
+      transactions.flatMap((transaction) =>
+        transaction.pending || !transaction.pending_transaction_id
+          ? []
+          : [transaction.pending_transaction_id],
+      ),
+    ),
+  ];
+}
+
+async function markSupersededPendingTransactions(
+  supabase: SupabaseServiceClient,
+  transactions: PlaidTransaction[],
+  input: { plaidItemId: string; userId: string },
+) {
+  const pendingTransactionIds =
+    getSupersededPendingTransactionIds(transactions);
+
+  if (pendingTransactionIds.length === 0) {
+    return;
+  }
+
+  const { error } = await supabase
+    .from("transactions")
+    .update({ removed_at: new Date().toISOString() })
+    .eq("user_id", input.userId)
+    .eq("plaid_item_id", input.plaidItemId)
+    .eq("pending", true)
+    .is("removed_at", null)
+    .in("plaid_transaction_id", pendingTransactionIds);
 
   if (error) {
     throw error;

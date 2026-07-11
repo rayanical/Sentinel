@@ -65,6 +65,65 @@ function fakeSupabase(responses: Json[], timezone: string | null = "UTC") {
 }
 
 describe("queryTransactions RPC boundary", () => {
+  test("returns exact server-computed cash flow without model arithmetic", async () => {
+    const fake = fakeSupabase([
+      {
+        rows: [
+          {
+            currency: "USD",
+            display: {
+              grossMovement: "6619.61",
+              net: "3477.52",
+              received: "5048.57",
+              spent: "1571.05",
+            },
+            grossMovement: "6619.6133",
+            net: "3477.5187",
+            received: "5048.566",
+            spent: "1571.0473",
+          },
+        ],
+      },
+    ]);
+    const result = await queryTransactions({
+      cursorSecret,
+      now: new Date("2026-07-10T19:00:00Z"),
+      query: {
+        filters: { dateRange: { preset: "this_week" } },
+        limit: 20,
+        operation: "cash_flow",
+      },
+      supabase: fake.client,
+      userId: userA,
+    });
+
+    expect(fake.rpcCalls[0]).toMatchObject({
+      args: {
+        p_query: {
+          filters: { from: "2026-07-06", to: "2026-07-10" },
+          limit: 20,
+          operation: "cash_flow",
+          sort: undefined,
+        },
+        p_user_id: userA,
+      },
+      name: "query_transaction_cash_flow_private",
+    });
+    expect(result.cashFlow?.[0]).toEqual({
+      currency: "USD",
+      display: {
+        grossMovement: "6619.61",
+        net: "3477.52",
+        received: "5048.57",
+        spent: "1571.05",
+      },
+      grossMovement: "6619.6133",
+      net: "3477.5187",
+      received: "5048.566",
+      spent: "1571.0473",
+    });
+  });
+
   test("binds identity outside model input and sends only the private typed RPC contract", async () => {
     const fake = fakeSupabase([{ rows: [listRow()] }]);
     const controller = new AbortController();

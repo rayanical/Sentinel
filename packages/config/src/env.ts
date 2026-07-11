@@ -9,6 +9,11 @@ const serverEnvSchema = z.object({
   EVE_AGENT_URL: z.string().url().default("http://127.0.0.1:3000"),
   SENTINEL_AGENT_AUTH_SECRET: z.string().min(32).optional(),
   SENTINEL_API_URL: z.string().url().default("http://127.0.0.1:8787"),
+  WALLET_TELEMETRY_PUBLIC_URL: z.string().url().optional(),
+  WALLET_SHORTCUT_DOWNLOAD_URL: z.string().url().optional(),
+  WALLET_GEOCODING_PROVIDER: z
+    .enum(["disabled", "nominatim"])
+    .default("disabled"),
   COMPOSIO_API_KEY: z.string().optional(),
   COMPOSIO_GOOGLE_CALENDAR_AUTH_CONFIG_ID: z.string().optional(),
   COMPOSIO_GOOGLE_CALENDAR_CALLBACK_URL: z.string().url().optional(),
@@ -26,6 +31,10 @@ const serverEnvSchema = z.object({
     .default("sandbox"),
   PLAID_WEBHOOK_URL: z.string().url().optional(),
   PLAID_WEBHOOK_PROCESSOR_TOKEN: z.string().min(32).optional(),
+  PROACTIVE_INVESTIGATIONS_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
   TELEGRAM_BOT_TOKEN: z.string().optional(),
   TELEGRAM_DEFAULT_CHAT_ID: z.string().optional(),
   TELEGRAM_WEBHOOK_SECRET: z.string().optional(),

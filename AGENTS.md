@@ -169,10 +169,13 @@ Completed foundation:
 - Read-only Google Calendar evidence through Composio behind authenticated Hono routes, including profile-timezone date resolution.
 - Read-only Gmail connection and native Gmail search through Composio behind authenticated Hono routes, including complete readable message bodies, MIME/HTML normalization, sanitized audits, and a hard result cap of 10.
 - Automated tests covering private identity boundaries, transaction semantics, webhook verification, audit sanitization, Calendar and Gmail normalization, and agent-to-Hono tool boundaries.
+- Live proactive investigation plumbing: incremental Plaid webhooks enqueue idempotent, leased jobs for newly posted outflows; Eve investigates in a fresh trusted session and delivers progress plus a final plain-text result to the user's private Telegram chat when the server-only local testing flag is enabled.
 
 The system can currently connect a user to Plaid, Telegram, Calendar, and Gmail, then answer conversational questions using private transactions, private contextual evidence, exact calculations, and current public research.
 
 ## Remaining Roadmap
+
+Use [`docs/backlog.md`](docs/backlog.md) as the prioritized living backlog for demo blockers, Wallet telemetry, investigation quality, and deferred production work.
 
 The next priority is the first manual investigation vertical slice. Do not add more integrations before proving this loop.
 

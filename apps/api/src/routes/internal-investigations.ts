@@ -3,8 +3,8 @@ import {
   startInvestigationInputSchema,
 } from "@sentinel/schemas";
 import { Hono } from "hono";
+import { notifyAgentProgress } from "../lib/agent-progress";
 import { createSupabaseServiceClient } from "../lib/supabase";
-import { sendTelegramMessage } from "../lib/telegram";
 import { agentAuthMiddleware } from "../middleware/agent-auth";
 import {
   completeInvestigation,
@@ -53,6 +53,7 @@ export function createInternalInvestigationRoutes(
         const progressSent = await notifyStarted(
           supabase,
           userId,
+          sessionId,
           input.progressMessage,
         ).catch(() => false);
         await audit(
@@ -190,20 +191,8 @@ export const internalInvestigationRoutes = createInternalInvestigationRoutes();
 async function notifyInvestigationStarted(
   supabase: ReturnType<typeof createSupabaseServiceClient>,
   userId: string,
+  sessionId: string,
   progressMessage: string,
 ) {
-  const { data, error } = await supabase
-    .from("telegram_links")
-    .select("telegram_chat_id")
-    .eq("user_id", userId)
-    .is("revoked_at", null)
-    .not("linked_at", "is", null)
-    .not("telegram_chat_id", "is", null)
-    .order("linked_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (error || data?.telegram_chat_id == null) return false;
-
-  return sendTelegramMessage(data.telegram_chat_id, progressMessage);
+  return notifyAgentProgress(supabase, userId, sessionId, progressMessage);
 }

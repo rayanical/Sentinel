@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "bun run --hot src/index.ts",
     "harness:plaid-sandbox": "bun run scripts/plaid-sandbox-harness.ts",
+    "harness:plaid-proactive": "bun run scripts/plaid-sandbox-proactive-harness.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
@@ -16,6 +17,7 @@
     "@sentinel/db": "workspace:*",
     "@sentinel/schemas": "workspace:*",
     "@supabase/supabase-js": "latest",
+    "@tavily/core": "^0.7.6",
     "eve": "0.13.4",
     "grammy": "^1.44.0",
     "hono": "latest",

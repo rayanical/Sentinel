@@ -1,6 +1,10 @@
 import { describe, expect, mock, test } from "bun:test";
 import type { PlaidApi } from "plaid";
-import { reconcilePlaidTransactionPages } from "./plaid-transaction-sync";
+import {
+  getSupersededPendingTransactionIds,
+  reconcilePlaidTransactionPages,
+  shouldEnqueueProactiveSync,
+} from "./plaid-transaction-sync";
 
 describe("reconcilePlaidTransactionPages", () => {
   test("restarts the complete page loop after a pagination mutation", async () => {
@@ -53,6 +57,31 @@ describe("reconcilePlaidTransactionPages", () => {
     expect(result.nextCursor).toBe("cursor-3");
     expect(result.paginationRestarts).toBe(1);
     expect(result.totals).toEqual({ added: 1, modified: 1, removed: 1 });
+  });
+});
+
+describe("proactive sync eligibility", () => {
+  test("never enqueues bootstrap or manually initiated syncs", () => {
+    expect(shouldEnqueueProactiveSync(false, true)).toBe(false);
+    expect(shouldEnqueueProactiveSync(true, false)).toBe(false);
+  });
+
+  test("enqueues only an incremental webhook sync with an existing cursor", () => {
+    expect(shouldEnqueueProactiveSync(true, true)).toBe(true);
+  });
+});
+
+describe("pending transaction replacement", () => {
+  test("identifies unique pending rows superseded by posted transactions", () => {
+    expect(
+      getSupersededPendingTransactionIds([
+        { pending: true, pending_transaction_id: "ignore-pending-row" },
+        { pending: false, pending_transaction_id: "pending-transaction-1" },
+        { pending: false, pending_transaction_id: "pending-transaction-1" },
+        { pending: false, pending_transaction_id: null },
+        { pending: false, pending_transaction_id: "pending-transaction-2" },
+      ]),
+    ).toEqual(["pending-transaction-1", "pending-transaction-2"]);
   });
 });
 

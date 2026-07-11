@@ -92,7 +92,7 @@ export async function processPlaidWebhookEvent(
       event.webhook_type === "TRANSACTIONS" &&
       event.webhook_code === "SYNC_UPDATES_AVAILABLE"
     ) {
-      await syncPlaidItem(item.id, { supabase });
+      await syncPlaidItem(item.id, { incrementalWebhook: true, supabase });
     } else if (event.webhook_type === "ITEM") {
       await applyItemHealthEvent(supabase, item, event);
     }

@@ -35,4 +35,25 @@ describe("transaction metric query contract", () => {
       }).success,
     ).toBe(false);
   });
+
+  test("accepts cash flow without model-selected direction or arithmetic", () => {
+    expect(
+      transactionQuerySchema.safeParse({
+        filters: { dateRange: { preset: "this_week" } },
+        operation: "cash_flow",
+      }).success,
+    ).toBe(true);
+    expect(
+      transactionQuerySchema.safeParse({
+        filters: { direction: "outflow" },
+        operation: "cash_flow",
+      }).success,
+    ).toBe(false);
+    expect(
+      transactionQuerySchema.safeParse({
+        aggregate: { metrics: ["total"] },
+        operation: "cash_flow",
+      }).success,
+    ).toBe(false);
+  });
 });

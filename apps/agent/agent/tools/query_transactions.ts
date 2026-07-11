@@ -10,7 +10,7 @@ export { getAuthenticatedUserId } from "@sentinel/core";
 
 export default defineTool({
   description:
-    "Query the authenticated user's private transactions. Use this for lists, merchant/account/date filters, spending or income totals, largest/smallest transactions, and grouped summaries. Amounts are normalized absolute values and direction is explicit; never infer direction from a sign. The user, database schema, columns, and joins cannot be selected.",
+    "Query the authenticated user's private transactions. Use cash_flow for spent-versus-received questions so Hono returns exact spent, received, net, and grossMovement values in one operation. Use list or aggregate for transaction lists, merchant/account/date filters, largest/smallest transactions, rates, and grouped summaries. Amounts are normalized absolute values and direction is explicit; never infer direction from a sign. The user, database schema, columns, and joins cannot be selected.",
   inputSchema: transactionQuerySchema,
   outputSchema: transactionQueryResultSchema,
   async execute(input, ctx) {

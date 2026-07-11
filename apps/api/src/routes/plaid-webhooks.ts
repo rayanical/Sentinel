@@ -12,6 +12,7 @@ import {
   persistPlaidWebhookEvent,
   processPlaidWebhookEvent,
 } from "../services/plaid-webhooks";
+import { drainProactiveInvestigations } from "../services/proactive-investigations";
 import type { ApiEnv } from "../types";
 
 const plaidWebhookSchema = z
@@ -46,16 +47,15 @@ export const plaidWebhookRoutes = new Hono<ApiEnv>().post("/", async (c) => {
 
     if (!persisted.duplicate) {
       queueMicrotask(() => {
-        void processPlaidWebhookEvent(persisted.event.id).catch((error) => {
-          if (error instanceof PlaidSyncBusyError) {
-            return;
-          }
-
-          console.error("Plaid webhook background processing failed", {
-            error,
-            eventId: persisted.event.id,
+        void processPlaidWebhookEvent(persisted.event.id)
+          .then(() => drainProactiveInvestigations())
+          .catch((error) => {
+            if (error instanceof PlaidSyncBusyError) return;
+            console.error("Plaid webhook background processing failed", {
+              error,
+              eventId: persisted.event.id,
+            });
           });
-        });
       });
     }
 
@@ -102,8 +102,9 @@ export const plaidWebhookProcessorRoutes = new Hono<ApiEnv>().post(
     }
 
     const results = await drainPlaidWebhookEvents();
+    const proactiveResults = await drainProactiveInvestigations();
 
-    return c.json({ ok: true, results });
+    return c.json({ ok: true, proactiveResults, results });
   },
 );
 
