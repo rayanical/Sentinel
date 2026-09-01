@@ -1,26 +1,229 @@
 # Sentinel
 
-Sentinel is a personal financial bodyguard and copilot: conversational, context-aware, proactive, and careful with sensitive money actions.
+### Your personal financial bodyguard.
 
-## Apps
+Sentinel is a Telegram-first financial copilot that watches your money, understands your context, and investigates unusual activity with your permission.
 
-- `apps/web`: TanStack Start product UI.
-- `apps/api`: Hono API boundary for webhooks, ingestion, risk, and agent tools.
-- `apps/agent`: Eve agent authored using the current `agent/` filesystem layout.
+> "Hey, this Blue Bottle charge in Boston looks weird because you told me you're in Chicago today. Was this you?"
 
-## Packages
+Sentinel is designed to feel like texting a sharp friend who knows your finances: conversational when things are normal, curious when something is unclear, and calm when something looks risky.
 
-- `packages/schemas`: Shared Zod 4 contracts.
-- `packages/db`: Supabase client helpers and generated database types home.
-- `packages/core`: Domain logic for risk, merchants, transactions, memory, and audit.
-- `packages/config`: Environment validation.
+## Why Sentinel
 
-## Agent integrations
+Most finance products show you data after the fact. Sentinel connects the data, context, and conversation:
 
-- External app/tool integrations use Composio SDK sessions rather than Vercel Connect.
-- Composio is configured through `COMPOSIO_API_KEY` and the OpenAI Responses provider.
-- Live web research uses Tavily via `TAVILY_API_KEY` for auditable source discovery, extraction, and cited research.
-- Native OpenAI Responses web search remains a later fallback option for model-internal browsing, not the default evidence pipeline.
-- Telegram bot delivery uses grammY on the Hono API boundary.
-- Plaid bank connectivity uses the official Plaid SDK in `apps/api` and `react-plaid-link` in `apps/web`.
-- Supabase browser/server auth flows use `@supabase/ssr`.
+- Ask natural questions about transactions, spending, income, and cash flow.
+- Follow up without repeating the whole question.
+- Investigate a charge using transaction history, Gmail receipts, Calendar context, and current public research.
+- Receive proactive investigation results when new bank activity needs your attention.
+- Add immediate Apple Wallet observations as supporting evidence while Plaid catches up.
+- Keep identity, private data, provider credentials, and side effects behind a secure API boundary.
+
+This repository contains a working prototype and local demo. Plaid is currently configured for Sandbox, and financial or external actions are intentionally not enabled.
+
+## The Demo
+
+The product surface is Telegram. The web app is the setup and control panel, not a second chat experience.
+
+Try questions like:
+
+```text
+What's my most recent transaction?
+How much did I spend this week versus get paid?
+Compare my Amazon spending with a public benchmark.
+Do I have anything on my calendar today?
+Search my email for receipts from Amazon.
+Investigate my latest transaction.
+```
+
+The most compelling flow is a user asking about an unfamiliar charge and Sentinel combining private financial records with relevant Gmail, Calendar, and public evidence before explaining what it found.
+
+## Architecture
+
+![Sentinel architecture](docs/sentinel-architecture.png)
+
+Sentinel uses a deliberately narrow trust boundary:
+
+```mermaid
+flowchart LR
+    U[User] --> T[Telegram]
+    U --> W[Web setup]
+    P[Plaid] -->|verified webhooks| H[Hono API]
+    T --> H
+    W --> H
+    S[Apple Wallet Shortcut] -->|authenticated observation| H
+    H --> DB[(Supabase Postgres)]
+    H --> E[Eve orchestrator]
+    E -->|signed tool calls| H
+    H --> C[Composio]
+    H --> V[Tavily]
+    C --> G[Gmail + Google Calendar]
+    V --> R[Public research]
+```
+
+### The layers
+
+| Layer | Responsibility |
+| --- | --- |
+| TanStack Start | Authentication, onboarding, Plaid Link, integrations, timezone, Wallet telemetry, and future review surfaces. |
+| Hono | The secure API boundary for auth, ownership, webhooks, ingestion, provider access, investigations, and audit logging. |
+| Eve | The user-facing conversational orchestrator. It chooses supported tools, adapts its investigation, and writes the final response. |
+| Supabase | Postgres, Auth, RLS, normalized transactions, conversation history, investigations, jobs, Wallet observations, and audit records. |
+| Shared packages | Zod contracts, database types, auth utilities, and reusable domain logic shared across the apps. |
+
+Eve never talks directly to Plaid, Composio, Tavily, or Supabase. Eve calls thin, typed Hono-backed tools. Hono derives identity from trusted credentials, enforces user ownership, controls secrets, validates inputs, sanitizes outputs, and records safe audit metadata.
+
+## Core Flows
+
+### Conversational finance
+
+1. Telegram delivers a private message to Hono.
+2. Hono maps the Telegram chat to an authenticated Sentinel user and persists the message.
+3. Eve continues the user's conversation session.
+4. Eve either responds directly or calls a typed tool such as `query_transactions`.
+5. Hono performs the scoped database operation and returns exact, bounded results.
+6. Eve explains the result and Hono persists and sends the reply.
+
+Conversation state is retained for follow-ups, while raw messages remain queryable in Supabase.
+
+### Plaid ingestion
+
+1. The user connects a bank through Plaid Link in the web app.
+2. Hono exchanges the public token and stores the access token server-side.
+3. The initial sync normalizes transactions into stable inflow/outflow data.
+4. Later Plaid webhooks notify Hono that the account changed.
+5. Hono verifies the webhook, fetches the changes, applies added/modified/removed records, and advances the sync cursor only after persistence.
+6. New eligible activity can enter the proactive investigation queue.
+
+Historical initial-sync data does not generate proactive alerts.
+
+### Adaptive investigation
+
+When a user asks about a charge, Eve can combine several evidence sources instead of following a fixed fraud checklist:
+
+1. Resolve the exact transaction.
+2. Check transaction history and duplicate or pending activity.
+3. Search Gmail for receipts, orders, and payment notices.
+4. Check Calendar when timing, travel, or location context could matter.
+5. Use Tavily only for public merchant or benchmark research.
+6. Replan after each result and stop when more evidence is unlikely to change the conclusion.
+7. Return facts, uncertainty, contradictions, confidence, and a recommended next step.
+
+The first version uses one Eve orchestrator with direct tool calls. Specialist subagents, durable memory, and external financial actions remain future work.
+
+### Apple Wallet telemetry
+
+An opt-in Apple Shortcut can send an immediate observation containing merchant, amount, currency, card label, time, and optional location context. Hono authenticates the installation, validates freshness, deduplicates retries, resolves a readable place label when possible, and stores the observation.
+
+Sentinel then attempts to reconcile the observation with Plaid:
+
+- `provisional`: matched to a pending Plaid authorization.
+- `matched`: matched to a posted Plaid transaction.
+- `ambiguous`: multiple plausible transactions; Sentinel refuses to guess.
+- `unmatched`: no safe match yet.
+
+The Wallet event is supporting evidence; Plaid remains the ledger source of truth. Pending-to-posted replacements preserve lineage when holds or tips change the final amount.
+
+## Features In The Prototype
+
+- Telegram conversation with retained follow-up context.
+- Exact server-side transaction queries, cash-flow totals, time rates, and calculator-backed arithmetic.
+- Plaid Sandbox Link, cursor sync, normalized transaction semantics, and verified webhooks.
+- Gmail and Google Calendar evidence through Composio.
+- Auditable current public research through Tavily.
+- Manual and proactive investigation lifecycle plumbing.
+- Apple Wallet telemetry ingestion, reverse geocoding, and Plaid reconciliation.
+- Supabase Auth, RLS, user-scoped service operations, and sanitized audit logs.
+- TanStack Start setup UI for connections, timezone, Telegram, Plaid, and Wallet telemetry.
+
+## Security Principles
+
+- The model cannot choose the authenticated user, account owner, raw table, or provider credential.
+- Every private query is scoped by trusted user identity in Hono.
+- Plaid access tokens, service-role keys, provider keys, and bot tokens remain server-side.
+- Gmail, Calendar, and transaction evidence cannot be forwarded into public research queries.
+- Telegram finance responses are restricted to private linked chats.
+- Financial actions, external messages, account changes, and memory writes are approval-gated.
+- Audit logs record operational metadata without duplicating sensitive financial or message content.
+
+## Repository Layout
+
+```text
+apps/
+  web/       TanStack Start setup and control panel
+  api/       Hono API, webhooks, ingestion, provider boundaries
+  agent/     Eve orchestrator, tools, and investigation skill
+packages/
+  schemas/   Shared Zod contracts
+  db/        Supabase client and database types
+  core/      Shared auth and domain utilities
+  config/    Environment validation
+supabase/
+  migrations/ Database schema, RLS, RPCs, and job state
+  seed.sql    Local development data
+docs/
+  backlog.md Product and engineering roadmap
+```
+
+## Local Development
+
+Prerequisites:
+
+- Bun
+- Local Supabase, such as the existing OrbStack stack
+- Plaid Sandbox credentials
+- Telegram bot credentials
+- OpenAI, Eve, Composio, and Tavily credentials for their respective features
+- `cloudflared` for phone and webhook testing
+
+Install dependencies:
+
+```sh
+bun install
+```
+
+Use `.env.example` as a template. Put only `VITE_*` values in `apps/web/.env`; keep provider keys and server credentials in `apps/api/.env` and `apps/agent/.env`. Never commit local `.env` files.
+
+Start the local services in separate terminals:
+
+```sh
+bun run dev:api
+bun run dev:agent
+bun run dev:web
+```
+
+Default local endpoints:
+
+- Web: `http://localhost:3000`
+- Hono: `http://localhost:8787`
+- Eve: `http://localhost:2000`
+
+For phone and webhook testing, expose Hono through a temporary tunnel:
+
+```sh
+bun run tunnel:api
+```
+
+## Verification
+
+```sh
+bun run check
+bun test
+bun run typecheck
+bun run --cwd apps/web --bun build
+```
+
+The API also includes local harnesses for Plaid Sandbox, proactive investigations, and Wallet-to-Plaid reconciliation.
+
+## Roadmap
+
+The current prototype proves the core plumbing. The next product work is focused on trust and investigation quality:
+
+1. Make manual investigation target resolution and interrupted-run recovery completely reliable.
+2. Feed Wallet reconciliation evidence into Eve and use confident matches in proactive decisions.
+3. Add evals for grounding, privacy leakage, confidence calibration, and false-positive alerts.
+4. Design durable conversation concurrency, user-visible memory, and approval workflows.
+5. Add subscriptions, recurring bills, budgeting, merchant legitimacy, and richer alert review.
+6. Replace local quick tunnels and provider-managed consent with production deployment and branded OAuth.
+
+For deeper engineering guidance, see [`AGENTS.md`](AGENTS.md) and the living backlog in [`docs/backlog.md`](docs/backlog.md).
