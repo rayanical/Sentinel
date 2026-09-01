@@ -803,6 +803,11 @@ export type Database = {
           latitude: number | null;
           longitude: number | null;
           matched_transaction_id: string | null;
+          matched_at: string | null;
+          match_confidence: string | null;
+          match_reasons: Json;
+          match_score: number | null;
+          match_status: string;
           merchant: string | null;
           neighborhood: string | null;
           metadata: Json;
@@ -831,6 +836,11 @@ export type Database = {
           latitude?: number | null;
           longitude?: number | null;
           matched_transaction_id?: string | null;
+          matched_at?: string | null;
+          match_confidence?: string | null;
+          match_reasons?: Json;
+          match_score?: number | null;
+          match_status?: string;
           merchant?: string | null;
           neighborhood?: string | null;
           metadata?: Json;

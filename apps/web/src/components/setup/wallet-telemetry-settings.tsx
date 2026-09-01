@@ -82,6 +82,12 @@ export function WalletTelemetrySettings({
                 {formatDateTime(installation.latestEvent.receivedAt)}:
                 {` ${installation.latestEvent.merchant ?? "Unknown merchant"} · ${installation.latestEvent.amount.toFixed(2)} ${installation.latestEvent.currency ?? ""}`}
               </p>
+              <p>
+                Plaid match: {installation.latestEvent.matchStatus}
+                {installation.latestEvent.matchConfidence
+                  ? ` (${installation.latestEvent.matchConfidence} confidence)`
+                  : ""}
+              </p>
               {installation.latestEvent.placeLabel ? (
                 <p>{installation.latestEvent.placeLabel}</p>
               ) : null}

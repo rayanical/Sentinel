@@ -4,6 +4,7 @@ import type { Json } from "@sentinel/db";
 import type { WalletTelemetryPayload } from "@sentinel/schemas";
 import type { createSupabaseServiceClient } from "../lib/supabase";
 import { reverseGeocode } from "./reverse-geocoding";
+import { reconcileWalletEvent } from "./wallet-reconciliation";
 
 type Supabase = ReturnType<typeof createSupabaseServiceClient>;
 const MAX_EVENT_AGE_MS = 24 * 60 * 60 * 1_000;
@@ -118,6 +119,7 @@ export async function ingestWalletEvent(input: {
       .from("wallet_installations")
       .update({ last_event_at: new Date().toISOString() })
       .eq("id", installation.id);
+    await reconcileWalletEvent(input.supabase, data.id);
   }
   return { duplicate: !data, eventId: data?.id ?? null };
 }

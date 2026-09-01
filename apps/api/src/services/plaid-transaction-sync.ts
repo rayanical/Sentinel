@@ -4,6 +4,7 @@ import type { PlaidApi } from "plaid";
 import { createPlaidClient } from "../lib/plaid";
 import { createSupabaseServiceClient } from "../lib/supabase";
 import { enqueueProactiveInvestigations } from "./proactive-investigations";
+import { reconcilePlaidTransactions } from "./wallet-reconciliation";
 
 const SYNC_LOCK_SECONDS = 300;
 const MAX_PAGINATION_RESTARTS = 3;
@@ -447,6 +448,12 @@ async function persistSyncPage(
     },
   );
   await markRemovedTransactions(supabase, input.removed, input.userId);
+  await reconcilePlaidTransactions(supabase, {
+    plaidTransactionIds: [...input.added, ...input.modified].map(
+      (transaction) => transaction.transaction_id,
+    ),
+    userId: input.userId,
+  });
 }
 
 function mapPlaidAccount(

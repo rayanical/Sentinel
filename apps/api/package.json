@@ -6,6 +6,7 @@
     "dev": "bun run --hot src/index.ts",
     "harness:plaid-sandbox": "bun run scripts/plaid-sandbox-harness.ts",
     "harness:plaid-proactive": "bun run scripts/plaid-sandbox-proactive-harness.ts",
+    "harness:wallet-reconciliation": "bun run scripts/wallet-reconciliation-harness.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },

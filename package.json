@@ -7,9 +7,9 @@
     "packages/*"
   ],
   "scripts": {
-    "dev:web": "bun --cwd apps/web --bun run dev",
-    "dev:api": "bun --cwd apps/api run dev",
-    "dev:agent": "bun --cwd apps/agent run dev",
+    "dev:web": "bun run --cwd apps/web --bun dev",
+    "dev:api": "bun run --cwd apps/api dev",
+    "dev:agent": "bun run --cwd apps/agent dev",
     "check": "biome check .",
     "format": "biome format --write .",
     "typecheck": "bun run --workspaces typecheck",

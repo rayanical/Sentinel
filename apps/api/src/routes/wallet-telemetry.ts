@@ -124,7 +124,7 @@ async function installationStatus(
   const { data: event, error } = await supabase
     .from("wallet_events")
     .select(
-      "amount, card_label, currency, merchant, occurred_at, place_label, received_at",
+      "amount, card_label, currency, merchant, match_confidence, match_status, occurred_at, place_label, received_at",
     )
     .eq("user_id", installation.user_id)
     .order("received_at", { ascending: false })
@@ -140,6 +140,8 @@ async function installationStatus(
           card: event.card_label,
           currency: event.currency,
           merchant: event.merchant,
+          matchConfidence: event.match_confidence,
+          matchStatus: event.match_status,
           occurredAt: event.occurred_at,
           placeLabel: event.place_label,
           receivedAt: event.received_at,
