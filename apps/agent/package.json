@@ -16,6 +16,7 @@
     "@sentinel/core": "workspace:*",
     "@sentinel/db": "workspace:*",
     "@sentinel/schemas": "workspace:*",
+    "@supermemory/eve": "0.2.0-rc.1",
     "@vercel/sandbox": "latest",
     "eve": "1.0.0-rc.6",
     "just-bash": "^3.0.2",
