@@ -3,8 +3,9 @@ import { type EveClient, respondToAgentMessage } from "./agent-response";
 
 function createClient(result: {
   message: string | undefined;
+  sessionEnded?: boolean;
   sessionId: string;
-  status: "completed" | "failed" | "waiting";
+  status: "awaiting-input" | "cancelled" | "completed" | "failed";
 }) {
   const sentInputs: Array<{ message: string; signal: AbortSignal }> = [];
   const sessionStates: Array<
@@ -23,7 +24,7 @@ function createClient(result: {
   };
 
   const client: EveClient = {
-    session(state) {
+    async session(state) {
       sessionCount += 1;
       sessionStates.push(state);
       return {
@@ -51,11 +52,26 @@ function createClient(result: {
 }
 
 describe("respondToAgentMessage", () => {
+  test("does not retain a session that Eve ended", async () => {
+    const fake = createClient({
+      message: "Done",
+      sessionEnded: true,
+      sessionId: "retired-session",
+      status: "completed",
+    });
+
+    const result = await respondToAgentMessage(
+      { messageText: "Hello", userId: crypto.randomUUID() },
+      fake.client,
+    );
+
+    expect(result.eveSessionState).toEqual({ streamIndex: 0, version: 1 });
+  });
   test("starts a fresh session and returns Eve's final message", async () => {
     const fake = createClient({
       message: "  Hey, how can I help?  ",
       sessionId: "eve-session-1",
-      status: "waiting",
+      status: "completed",
     });
 
     const first = await respondToAgentMessage(
@@ -83,6 +99,7 @@ describe("respondToAgentMessage", () => {
         continuationToken: "continuation-1",
         sessionId: "eve-session-1",
         streamIndex: 12,
+        version: 1,
       },
       reply: "Hey, how can I help?",
     });
@@ -94,11 +111,11 @@ describe("respondToAgentMessage", () => {
     const fake = createClient({
       message: "Done",
       sessionId: "eve-session-progress",
-      status: "waiting",
+      status: "completed",
     });
     const originalSend = fake.client.session;
-    fake.client.session = (state) => {
-      const session = originalSend(state);
+    fake.client.session = async (state) => {
+      const session = await originalSend(state);
       return {
         ...session,
         async send(input) {
@@ -129,7 +146,7 @@ describe("respondToAgentMessage", () => {
       releaseFirst = resolve;
     });
     const client = (label: string, gate?: Promise<void>): EveClient => ({
-      session: () => ({
+      session: async () => ({
         state: {
           continuationToken: label,
           sessionId: label,
@@ -141,7 +158,7 @@ describe("respondToAgentMessage", () => {
           events.push(`${label}:end`);
           return {
             async result() {
-              return { message: label, sessionId: label, status: "waiting" };
+              return { message: label, sessionId: label, status: "completed" };
             },
           };
         },
@@ -174,7 +191,7 @@ describe("respondToAgentMessage", () => {
     const fake = createClient({
       message: undefined,
       sessionId: "eve-session-2",
-      status: "waiting",
+      status: "completed",
     });
 
     await expect(
@@ -212,5 +229,20 @@ describe("respondToAgentMessage", () => {
       expect((error as Error).cause).toBeInstanceOf(Error);
       expect(((error as Error).cause as Error).message).toContain("failed");
     }
+  });
+
+  test("does not treat a pending input request as a completed reply", async () => {
+    const fake = createClient({
+      message: "Please choose an option",
+      sessionId: "eve-session-input",
+      status: "awaiting-input",
+    });
+
+    await expect(
+      respondToAgentMessage(
+        { messageText: "Hello", userId: crypto.randomUUID() },
+        fake.client,
+      ),
+    ).rejects.toThrow("Eve could not generate a Telegram response");
   });
 });

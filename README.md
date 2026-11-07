@@ -71,7 +71,7 @@ flowchart LR
 | Supabase | Postgres, Auth, RLS, normalized transactions, conversation history, investigations, jobs, Wallet observations, and audit records. |
 | Shared packages | Zod contracts, database types, auth utilities, and reusable domain logic shared across the apps. |
 
-Eve never talks directly to Plaid, Composio, Tavily, or Supabase. Eve calls thin, typed Hono-backed tools. Hono derives identity from trusted credentials, enforces user ownership, controls secrets, validates inputs, sanitizes outputs, and records safe audit metadata.
+Eve's Telegram channel resolves linked users through Supabase. Financial and evidence tools call typed Hono endpoints. Hono derives identity from trusted credentials, enforces user ownership, controls secrets, validates inputs, sanitizes outputs, and records safe audit metadata.
 
 ## Core Flows
 
@@ -198,11 +198,33 @@ Default local endpoints:
 - Hono: `http://localhost:8787`
 - Eve: `http://localhost:2000`
 
-For phone and webhook testing, expose Hono through a temporary tunnel:
+For Plaid and phone testing, expose Hono through a temporary tunnel:
 
 ```sh
 bun run tunnel:api
 ```
+
+For Telegram, expose Eve on port 2000 through a separate HTTPS tunnel. Set
+`TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET_TOKEN` in the agent's
+environment, then register the tunnel's `/eve/v1/telegram` URL with Telegram
+using that secret. The secret must be nonempty and match Telegram's webhook
+`secret_token`. Generate a link code in Sentinel setup and send it to the bot.
+The Eve and Hono processes both need the same `SENTINEL_AGENT_AUTH_SECRET`.
+
+```sh
+cloudflared tunnel --url http://localhost:2000
+curl -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+  -H 'Content-Type: application/json' \
+  -d "{\"url\":\"https://YOUR_AGENT_TUNNEL/eve/v1/telegram\",\"secret_token\":\"${TELEGRAM_WEBHOOK_SECRET_TOKEN}\",\"allowed_updates\":[\"message\",\"callback_query\"]}"
+```
+
+The Telegram channel is currently intended for a single-user demo. Concurrent
+relinking, in-flight responses during relinking, and callback ownership changes
+need additional safeguards before multi-tenant use. Do not use this setup for
+real users until those protections are implemented and verified.
+
+Intermediate research and investigation progress messages are currently
+disabled. Final proactive investigation alerts are delivered through Eve.
 
 ## Verification
 

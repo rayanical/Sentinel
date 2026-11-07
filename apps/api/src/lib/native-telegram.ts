@@ -1,0 +1,39 @@
+import { parseServerEnv } from "@sentinel/config";
+import { signAgentToken } from "@sentinel/core";
+import type { InvestigationResult } from "@sentinel/schemas";
+
+export async function sendInvestigationAlert(input: {
+  chatId: number;
+  investigationId: string;
+  jobId: string;
+  message: string;
+  result: InvestigationResult;
+  userId: string;
+}) {
+  const env = parseServerEnv(process.env);
+  if (!env.SENTINEL_AGENT_AUTH_SECRET) {
+    throw new Error("SENTINEL_AGENT_AUTH_SECRET is required");
+  }
+  const token = await signAgentToken(
+    { audience: "sentinel-eve", issuer: "sentinel-api", userId: input.userId },
+    env.SENTINEL_AGENT_AUTH_SECRET,
+  );
+  const response = await fetch(`${env.EVE_AGENT_URL}/internal/telegram/alert`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      chatId: input.chatId,
+      investigationId: input.investigationId,
+      jobId: input.jobId,
+      message: input.message,
+      result: input.result,
+    }),
+    redirect: "error",
+    signal: AbortSignal.timeout(120_000),
+  });
+  if (!response.ok) throw new Error("Eve could not deliver Telegram alert");
+  return true;
+}

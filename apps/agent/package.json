@@ -17,7 +17,7 @@
     "@sentinel/db": "workspace:*",
     "@sentinel/schemas": "workspace:*",
     "@vercel/sandbox": "latest",
-    "eve": "0.13.4",
+    "eve": "1.0.0-rc.6",
     "just-bash": "^3.0.2",
     "openai": "^6.44.0",
     "workflow": "latest",

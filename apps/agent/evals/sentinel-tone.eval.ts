@@ -5,11 +5,11 @@ export default defineEval({
   description:
     "Sentinel explains location-weird charges without prematurely declaring fraud.",
   async test(t) {
-    await t.send(
+    const turn = await t.send(
       "A $8.75 Blue Bottle charge posted in Boston while I am in Chicago.",
     );
-    t.completed();
-    t.check(t.reply, includes("Boston"));
-    t.check(t.reply, includes("Chicago"));
+    turn.expectOk();
+    t.check(turn.reply, includes("Boston"));
+    t.check(turn.reply, includes("Chicago"));
   },
 });

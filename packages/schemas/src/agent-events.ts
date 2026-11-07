@@ -19,6 +19,8 @@ export const agentRespondRequestSchema = z.object({
   eveSessionState: z
     .object({
       continuationToken: z.string().min(1).optional(),
+      inbox: z.string().min(1).optional(),
+      version: z.literal(1).optional(),
       sessionId: z.string().min(1).optional(),
       streamIndex: z.number().int().nonnegative(),
     })
@@ -29,6 +31,8 @@ export const agentRespondRequestSchema = z.object({
 export const agentRespondResponseSchema = z.object({
   eveSessionState: z.object({
     continuationToken: z.string().min(1).optional(),
+    inbox: z.string().min(1).optional(),
+    version: z.literal(1).optional(),
     sessionId: z.string().min(1).optional(),
     streamIndex: z.number().int().nonnegative(),
   }),

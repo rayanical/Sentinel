@@ -36,8 +36,7 @@ const serverEnvSchema = z.object({
     .default("false")
     .transform((value) => value === "true"),
   TELEGRAM_BOT_TOKEN: z.string().optional(),
-  TELEGRAM_DEFAULT_CHAT_ID: z.string().optional(),
-  TELEGRAM_WEBHOOK_SECRET: z.string().optional(),
+  TELEGRAM_WEBHOOK_SECRET_TOKEN: z.string().optional(),
 });
 
 export function parseServerEnv(env: Record<string, string | undefined>) {

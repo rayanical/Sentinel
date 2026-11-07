@@ -1,9 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { parseServerEnv } from "@sentinel/config";
 import type { Tables } from "@sentinel/db";
+import { investigationResultSchema } from "@sentinel/schemas";
 import { respondToFreshAgentSession } from "../lib/agent-response";
+import { sendInvestigationAlert } from "../lib/native-telegram";
 import { createSupabaseServiceClient } from "../lib/supabase";
-import { sendTelegramMessage } from "../lib/telegram";
 import { toJson, writeAuditLog } from "./plaid-items";
 
 const LEASE_SECONDS = 900;
@@ -117,7 +118,7 @@ export async function processProactiveInvestigation(
   jobId: string,
   dependencies: {
     respond?: typeof respondToFreshAgentSession;
-    send?: typeof sendTelegramMessage;
+    send?: typeof sendInvestigationAlert;
     supabase?: Supabase;
   } = {},
 ) {
@@ -173,10 +174,15 @@ export async function processProactiveInvestigation(
     }
     const chatId = await resolvePrivateTelegramChat(supabase, job.user_id);
     if (chatId == null) throw new ProactiveFailure("telegram_not_linked");
-    const sent = await (dependencies.send ?? sendTelegramMessage)(
+    const result = investigationResultSchema.parse(investigation.result);
+    const sent = await (dependencies.send ?? sendInvestigationAlert)({
       chatId,
-      reply,
-    );
+      investigationId: investigation.id,
+      jobId: job.id,
+      message: reply,
+      result,
+      userId: job.user_id,
+    });
     if (!sent) throw new ProactiveFailure("telegram_unavailable");
     await completeJob(supabase, job, leaseToken, "delivered");
     await audit(
@@ -252,7 +258,7 @@ async function resolveInvestigation(supabase: Supabase, job: Job) {
   if (job.investigation_id) {
     const { data, error } = await supabase
       .from("investigations")
-      .select("id, assessment")
+      .select("id, assessment, result")
       .eq("id", job.investigation_id)
       .eq("user_id", job.user_id)
       .maybeSingle();
@@ -262,7 +268,7 @@ async function resolveInvestigation(supabase: Supabase, job: Job) {
   }
   const { data, error } = await supabase
     .from("investigations")
-    .select("id, assessment")
+    .select("id, assessment, result")
     .eq("user_id", job.user_id)
     .eq("transaction_id", job.transaction_id)
     .gte("created_at", job.started_at ?? job.created_at)

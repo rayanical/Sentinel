@@ -16,7 +16,7 @@ import {
   plaidWebhookRoutes,
 } from "./routes/plaid-webhooks";
 import { profileRoutes } from "./routes/profile";
-import { telegramApiRoutes, telegramWebhookRoutes } from "./routes/telegram";
+import { telegramApiRoutes } from "./routes/telegram";
 import { transactionRoutes } from "./routes/transactions";
 import { userContextRoutes } from "./routes/user-context";
 import {
@@ -54,7 +54,6 @@ app.route("/v1/user-context", userContextRoutes);
 app.route("/v1/wallet", walletTelemetryApiRoutes);
 app.route("/v1/agent", agentRoutes);
 app.route("/v1/telegram", telegramApiRoutes);
-app.route("/webhooks/telegram", telegramWebhookRoutes);
 app.route("/webhooks/plaid", plaidWebhookRoutes);
 app.route("/webhooks/wallet", walletTelemetryWebhookRoutes);
 app.route("/internal/plaid/webhooks/process", plaidWebhookProcessorRoutes);
