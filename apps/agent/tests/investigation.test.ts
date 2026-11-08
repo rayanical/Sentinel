@@ -34,6 +34,7 @@ describe("investigation agent boundary", () => {
           return Response.json({
             investigationId,
             status: "running",
+            result: null,
             transaction: {
               id: transactionId,
               account: { id: transactionId, name: "Checking", mask: null },
@@ -72,6 +73,7 @@ describe("investigation agent boundary", () => {
     expect(toolFiles.sort()).toEqual([
       "complete_investigation.ts",
       "find_investigation_context.ts",
+      "get_proactive_investigation_status.ts",
       "respond_to_investigation.ts",
       "start_investigation.ts",
     ]);
@@ -160,6 +162,7 @@ describe("persisted case tools", () => {
     const run = {
       investigationId,
       status: "running",
+      result: null,
       transaction: {
         id: transactionId,
         account: { id: transactionId, name: "Checking", mask: null },

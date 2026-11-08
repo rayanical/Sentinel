@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { walletEvidenceSchema } from "./wallet-telemetry";
 
 const boundedText = (max: number) => z.string().trim().min(1).max(max);
 const investigationSources = [
@@ -47,7 +48,7 @@ export const investigationResultSchema = z
       .array(
         z
           .object({
-            source: z.enum(investigationSources),
+            source: z.enum([...investigationSources, "wallet"]),
             signal: z.enum(["reassuring", "concerning", "inconclusive"]),
             strength: z.enum(["weak", "moderate", "strong"]),
             fact: boundedText(500),
@@ -141,6 +142,7 @@ export const startInvestigationOutputSchema = z
       })
       .nullable(),
     evidenceRequirements: z.object({ calendar: z.boolean() }).strict(),
+    walletEvidence: walletEvidenceSchema.nullable().optional(),
   })
   .strict();
 
@@ -298,7 +300,7 @@ export const proactiveBatchTriageFindingSchema = z
       .array(
         z
           .object({
-            source: z.enum(investigationSources),
+            source: z.enum([...investigationSources, "wallet"]),
             signal: z.enum(["reassuring", "concerning", "inconclusive"]),
             strength: z.enum(["weak", "moderate", "strong"]),
             fact: boundedText(500),
@@ -325,6 +327,7 @@ export const proactiveBatchItemContextSchema = z
       "legacy",
     ]),
     transaction: investigationTransactionSchema,
+    walletEvidence: walletEvidenceSchema.nullable().optional(),
     investigationId: z.uuid().nullable(),
     finding: z
       .union([proactiveBatchTriageFindingSchema, investigationResultSchema])

@@ -113,7 +113,7 @@ The first version uses one Eve orchestrator with direct tool calls. Specialist s
 
 ### Apple Wallet telemetry
 
-An opt-in Apple Shortcut can send an immediate observation containing merchant, amount, currency, card label, time, and optional location context. Hono authenticates the installation, validates freshness, deduplicates retries, resolves a readable place label when possible, and stores the observation.
+The API accepts opt-in observations from an Apple Shortcut, but this repository does not include a prebuilt Shortcut. Hono authenticates the installation, validates the timestamp, deduplicates retries, and stores each observation. If enabled, reverse geocoding can resolve a place label.
 
 Sentinel then attempts to reconcile the observation with Plaid:
 
@@ -122,7 +122,20 @@ Sentinel then attempts to reconcile the observation with Plaid:
 - `ambiguous`: multiple plausible transactions; Sentinel refuses to guess.
 - `unmatched`: no safe match yet.
 
-The Wallet event is supporting evidence; Plaid remains the ledger source of truth. Pending-to-posted replacements preserve lineage when holds or tips change the final amount.
+The Wallet event is supporting evidence; Plaid remains the ledger source of truth. Pending-to-posted replacements preserve lineage when holds or tips change the final amount. Investigations receive nearby observations within 12 hours of the transaction, including coarse city, region, and country when available. Nearby observations are context, not proof of a match.
+
+A queued proactive batch item with a trusted Wallet match is recorded as likely explained without an alert. Trust requires one qualifying candidate, an exact amount and currency, a strong merchant match, and a Plaid authorization time within 15 minutes of the observation. Sentinel rejects a notification decision containing a trusted match at batch completion. Before delivery, it rechecks cases, excludes late matches, and preserves other eligible cases in a mixed alert. A match can still arrive after the final check but before Telegram delivery; those operations are not atomic.
+
+To try the phone flow:
+
+1. Set `WALLET_TELEMETRY_PUBLIC_URL` to an HTTPS API address reachable from the iPhone. Set `WALLET_SHORTCUT_DOWNLOAD_URL` only if you have published a real Shortcut.
+2. In setup, create Wallet telemetry credentials. Save the POST URL and bearer secret; the secret is shown once, and rotation invalidates the previous secret.
+3. On the iPhone, create a Wallet transaction automation and a Shortcut that sends a JSON POST to that URL with the `Authorization: Bearer <secret>` header. Include `amount` and an ISO 8601 `timestamp`. Include `merchant` and `currency` when available; both are needed for a trusted match. `card` and `eventId` are optional. Use a stable `eventId` for retries of the same event.
+4. Run a test, then refresh setup to check receipt. Verify the automation with a real eligible Wallet transaction on the device. Availability and the fields exposed by the Wallet trigger depend on the device and iOS version.
+
+To provide location context, add a Get Current Location action to the Shortcut and include its latitude and longitude in the JSON. Set `WALLET_GEOCODING_PROVIDER=nominatim` to resolve them to a coarse place for investigations. The location is sampled when the Shortcut runs, so delays and location accuracy can affect the result.
+
+Send only intended fields. The API stores precise `latitude` and `longitude`, `ip`, `ssid`, and `isLocked` when supplied. With `WALLET_GEOCODING_PROVIDER=nominatim`, coordinates are also sent to OpenStreetMap's Nominatim service. Omit these fields if they are not needed. Credential rotation is available; a device disable or removal control is not yet implemented.
 
 ## Features In The Prototype
 
@@ -242,7 +255,7 @@ The API also includes local harnesses for Plaid Sandbox, proactive investigation
 The current prototype proves the core plumbing. The next product work is focused on trust and investigation quality:
 
 1. Make manual investigation target resolution and interrupted-run recovery completely reliable.
-2. Feed Wallet reconciliation evidence into Eve and use confident matches in proactive decisions.
+2. Verify the Wallet automation on a real device and improve evidence privacy and delivery race handling.
 3. Add evals for grounding, privacy leakage, confidence calibration, and false-positive alerts.
 4. Design durable conversation concurrency, user-visible memory, and approval workflows.
 5. Add subscriptions, recurring bills, budgeting, merchant legitimacy, and richer alert review.

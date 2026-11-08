@@ -28,6 +28,15 @@ function startHarness(
     },
     maybeSingle: async () => ({ data: transaction, error: null }),
   };
+  const walletQuery = {
+    select: () => walletQuery,
+    eq: () => walletQuery,
+    gte: () => walletQuery,
+    lte: () => walletQuery,
+    order: () => walletQuery,
+    limit: async () => ({ data: [], error: null }),
+    maybeSingle: async () => ({ data: null, error: null }),
+  };
   const investigationQuery = {
     select: () => investigationQuery,
     eq: (key: string, value: unknown) => {
@@ -55,8 +64,12 @@ function startHarness(
     filters,
     inserts,
     supabase: {
-      from: (table: string) =>
-        table === "transactions" ? transactionQuery : investigationQuery,
+      from: (table: string) => {
+        if (table === "transactions") return transactionQuery;
+        if (table === "wallet_events") return walletQuery;
+        if (table === "investigations") return investigationQuery;
+        throw new Error(`Unexpected table: ${table}`);
+      },
     } as never,
   };
 }
@@ -216,6 +229,7 @@ describe("investigation service", () => {
           ? { id: investigationId }
           : {
               id: investigationId,
+              status: "running",
               metadata: { evidenceRequirements: { calendar: false } },
             },
         error: null,
@@ -244,6 +258,7 @@ describe("investigation service", () => {
   test("rejects required Calendar completion without an audited attempt", async () => {
     const running = {
       id: investigationId,
+      status: "running",
       metadata: { evidenceRequirements: { calendar: true } },
       created_at: "2026-07-01T00:00:00Z",
       eve_session_id: "session",

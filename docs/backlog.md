@@ -11,7 +11,7 @@ Status values:
 ## Demo Sequence
 
 1. Fix trust-breaking correctness and privacy boundaries.
-2. Add the opt-in Wallet telemetry vertical slice.
+2. Verify the opt-in Wallet telemetry vertical slice on a real device.
 3. Improve investigation quality using the richer evidence.
 4. Polish and validate the complete proactive demo story.
 
@@ -71,37 +71,39 @@ Acceptance criteria:
 - The calculator remains available for arithmetic across unrelated tool outputs, such as private spending versus a public benchmark.
 - Tests cover fractional source amounts, negative Plaid inflows, mixed directions, and one-cent rounding boundaries.
 
-## Planned: Wallet Telemetry
+## In progress: Wallet Telemetry
 
 ### Opt-in Wallet observation ingestion
 
-Status: `planned`
+Status: `next`
 
-Build a device-observation source from an Apple Shortcut automation. Treat it as immediate supporting evidence, not as a bank-authoritative transaction or a replacement for Plaid.
+The API, setup credentials, and Plaid reconciliation exist. A distributable Shortcut and a verified real-device automation are still needed. Treat observations as supporting evidence; Plaid remains the ledger source of truth.
 
 Initial flow:
 
-1. The settings UI creates a revocable per-device credential and provides Shortcut setup instructions.
+1. The settings UI creates a rotatable credential and provides Shortcut setup instructions. Device disable and removal are not implemented.
 2. The Shortcut posts a client event ID, merchant, amount, currency, card label, observed time, and explicitly enabled context to Hono.
-3. Hono derives the user from the credential, validates freshness, rejects replays, and deduplicates retries.
-4. Sentinel stores a provisional device purchase observation and may start a lightweight investigation.
-5. A later Plaid pending or posted transaction is matched to the observation and remains the ledger source of truth.
+3. Hono derives the user from the credential, validates freshness, and deduplicates retries.
+4. Sentinel stores the observation and reconciles it against Plaid. The observation does not itself start an investigation.
+5. Investigations receive nearby observations within 12 hours, with coarse location when available. Plaid remains the ledger source of truth.
+6. A trusted match quietly triages a queued proactive item as likely explained. It requires a unique qualifying candidate, an exact amount and currency, a strong merchant match, and authorization within 15 minutes.
+7. Batch completion rejects notification decisions containing a trusted match. Delivery rechecks matches, excludes late-matched cases and preserves other cases in a mixed alert. A match arriving after the final check but before Telegram delivery can still race the send.
 
 Data boundaries:
 
 - Never accept or store a full card number.
-- Keep precise coordinates ephemeral; derive coarse place or distance context and then remove the raw coordinates.
-- Prefer a per-user salted network fingerprint or `knownNetwork` signal over a raw SSID.
+- Stop retaining precise coordinates after deriving place or distance context. The current implementation stores them.
+- Replace stored raw IP and SSID with a narrower signal if network context is needed.
 - Treat device unlock state as supporting evidence, never proof of authorization.
 - Let users see, disable, rotate, and remove each registered device.
 - Make every optional telemetry field visible during setup.
 
 Open design decisions:
 
-- Retention period for raw device observations and precise coordinates.
-- Matching tolerances for merchant normalization, amount, card, and event time.
-- Whether every observation starts an investigation or only contributes evidence until Plaid arrives.
-- Notification policy for observed, matched, unmatched, and contradictory events.
+- Retention period for device observations and precise coordinates, which are currently stored when sent.
+- Whether the current merchant, amount, currency, and authorization-time matching thresholds are appropriate for real-device data.
+- Whether observations should ever start an investigation before Plaid arrives.
+- Notification policy for unmatched and contradictory events, and how to close the final delivery race.
 - How user corrections affect future matching without prematurely building durable memory.
 
 ## Planned: Investigation Quality

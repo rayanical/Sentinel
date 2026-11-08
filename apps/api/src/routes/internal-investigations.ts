@@ -415,7 +415,7 @@ function safeMessage(failure: Failure) {
     : failure === "not_found"
       ? "Investigation target was not found"
       : failure === "conflict"
-        ? "Investigation changed or the requested action cannot be applied; reload the case"
+        ? "Investigation changed or the requested action cannot be applied; reload the case or batch and check current Wallet evidence"
         : "Investigation is temporarily unavailable";
 }
 async function audit(

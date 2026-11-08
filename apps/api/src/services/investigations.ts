@@ -22,6 +22,7 @@ import {
 import { z } from "zod";
 import type { createSupabaseServiceClient } from "../lib/supabase";
 import { toJson } from "./plaid-items";
+import { getWalletEvidence } from "./wallet-evidence";
 
 type Supabase = ReturnType<typeof createSupabaseServiceClient>;
 
@@ -141,13 +142,25 @@ export async function startInvestigation(input: {
       batchItem.investigationId,
     );
     if (existing)
-      return startOutputForExisting(normalizedTransaction, existing);
+      return {
+        ...startOutputForExisting(normalizedTransaction, existing),
+        walletEvidence: await getWalletEvidence(input.supabase, input),
+      };
   }
   if (batchItem && batchItem.status !== "queued")
     throw new InvestigationError(
       "conflict",
       "Batch item is already being handled",
     );
+
+  if (batchItem) {
+    const wallet = await getWalletEvidence(input.supabase, input);
+    if (wallet?.hasTrustedMatch)
+      throw new InvestigationError(
+        "conflict",
+        "A trusted Wallet match arrived. Reload the batch to record its finding before continuing.",
+      );
+  }
 
   if (input.batchId) {
     const { data: previousCase, error: previousCaseError } =
@@ -189,7 +202,10 @@ export async function startInvestigation(input: {
         })
         .eq("batch_id", input.batchId)
         .eq("transaction_id", input.transactionId);
-      return startOutputForExisting(normalizedTransaction, previousCase);
+      return {
+        ...startOutputForExisting(normalizedTransaction, previousCase),
+        walletEvidence: await getWalletEvidence(input.supabase, input),
+      };
     }
   }
   if (input.followUpOf) {
@@ -307,6 +323,7 @@ export async function startInvestigation(input: {
     result: null,
     previousAssessment,
     evidenceRequirements,
+    walletEvidence: await getWalletEvidence(input.supabase, input),
   });
 }
 
@@ -645,7 +662,13 @@ async function completeBatchCaseItem(input: {
 }
 
 export function investigationAuditSummary(result: InvestigationResult) {
-  const sourceCounts = { transaction: 0, gmail: 0, calendar: 0, web: 0 };
+  const sourceCounts = {
+    transaction: 0,
+    gmail: 0,
+    calendar: 0,
+    web: 0,
+    wallet: 0,
+  };
   for (const item of result.evidence) sourceCounts[item.source] += 1;
   return {
     assessment: result.assessment,

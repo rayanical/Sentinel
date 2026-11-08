@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   chooseWalletMatch,
+  isTrustworthyWalletMatch,
   pendingReplacementReasons,
   type WalletCandidate,
   type WalletObservation,
@@ -54,6 +55,53 @@ describe("wallet transaction reconciliation", () => {
   test("does not match an initial authorization with a different amount", () => {
     const result = chooseWalletMatch(wallet, [candidate({ amount: 40 })]);
     expect(result.status).toBe("unmatched");
+  });
+
+  test("only trusts a unique strong authorization with exact currency and amount", () => {
+    expect(
+      isTrustworthyWalletMatch(wallet, "transaction-1", [candidate()]),
+    ).toBe(true);
+    expect(
+      isTrustworthyWalletMatch(wallet, "transaction-1", [
+        candidate({ merchant: null, name: "other" }),
+      ]),
+    ).toBe(false);
+    expect(
+      isTrustworthyWalletMatch(wallet, "transaction-1", [
+        candidate({ currency: null }),
+      ]),
+    ).toBe(false);
+    expect(
+      isTrustworthyWalletMatch(wallet, "transaction-1", [
+        candidate({ amount: 25.01 }),
+      ]),
+    ).toBe(false);
+    expect(
+      isTrustworthyWalletMatch(wallet, "transaction-1", [
+        candidate({ authorizedDatetime: null, datetime: wallet.occurredAt }),
+      ]),
+    ).toBe(false);
+    expect(
+      isTrustworthyWalletMatch(wallet, "transaction-1", [
+        candidate(),
+        candidate({ id: "transaction-2", currency: null }),
+      ]),
+    ).toBe(false);
+  });
+
+  test("requires authorization within 15 minutes on either side", () => {
+    for (const [authorizedDatetime, expected] of [
+      ["2026-07-11T17:55:00.000Z", true],
+      ["2026-07-11T18:25:00.000Z", true],
+      ["2026-07-11T17:54:59.999Z", false],
+      ["2026-07-11T18:25:00.001Z", false],
+    ] as const) {
+      expect(
+        isTrustworthyWalletMatch(wallet, "transaction-1", [
+          candidate({ authorizedDatetime }),
+        ]),
+      ).toBe(expected);
+    }
   });
 
   test("preserves pending lineage when tips or holds change the final amount", () => {

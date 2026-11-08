@@ -73,7 +73,7 @@ export function WalletTelemetrySettings({
       {installation ? (
         <div className="space-y-2 rounded-md border border-border p-3 text-sm">
           <p>
-            Status: <span className="font-medium">Ready for Shortcut</span>
+            Status: <span className="font-medium">Credentials created</span>
           </p>
           {installation.latestEvent ? (
             <div className="space-y-1 text-muted-foreground">
@@ -102,7 +102,8 @@ export function WalletTelemetrySettings({
         <div className="space-y-3 rounded-md bg-muted p-3 text-sm">
           <p className="font-medium">Shortcut credentials</p>
           <p className="text-muted-foreground">
-            Shown once. Rotating credentials invalidates the previous secret.
+            Shown once. Keep the secret private. Rotating credentials
+            invalidates the previous secret.
           </p>
           <Credential label="POST URL" value={credentials.endpoint} />
           <Credential
@@ -113,16 +114,34 @@ export function WalletTelemetrySettings({
       ) : null}
 
       <div className="space-y-2 text-sm">
-        <p className="font-medium">Onboarding steps</p>
+        <p className="font-medium">Set up on your iPhone</p>
+        <p className="text-muted-foreground">
+          A prebuilt Shortcut is not included. You need an iPhone with a Wallet
+          transaction automation and an API URL reachable from that phone.
+        </p>
         <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
-          <li>Download and inspect the Sentinel Wallet Shortcut.</li>
-          <li>Add a Wallet transaction automation in Shortcuts.</li>
+          <li>Create credentials above and save them in a private place.</li>
           <li>
-            Choose the cards that should trigger it and enable Run Immediately.
+            In Shortcuts, create a Wallet transaction automation for the cards
+            you want to use. Choose Run Immediately if available.
           </li>
-          <li>Paste the generated POST URL and Authorization header.</li>
-          <li>Run one test and return here to confirm receipt.</li>
+          <li>
+            Build a Shortcut that sends a JSON POST to the URL above with the
+            Authorization header. Include amount and timestamp. Include merchant
+            and currency when available: both are needed for a trusted match.
+            Card and eventId are optional.
+          </li>
+          <li>
+            Run a test on the phone, then refresh here to check for a received
+            event. A real Wallet transaction is needed to verify the trigger.
+          </li>
         </ol>
+        <p className="text-muted-foreground">
+          Send only the fields you want to share. If included, precise
+          coordinates, IP address, Wi-Fi name, and device lock state are stored.
+          Coordinates may also be sent to OpenStreetMap for a place label.
+          Wallet observations support investigations; Plaid remains the ledger.
+        </p>
       </div>
 
       {downloadUrl ? (
@@ -131,11 +150,7 @@ export function WalletTelemetrySettings({
             Download Shortcut
           </a>
         </Button>
-      ) : (
-        <Button disabled type="button" variant="secondary">
-          Shortcut link not published yet
-        </Button>
-      )}
+      ) : null}
 
       <Status
         state={

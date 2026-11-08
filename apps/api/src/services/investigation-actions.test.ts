@@ -140,6 +140,14 @@ function harness(initial: Row[] = [caseRow()]) {
         predicates.push((row) => String(value(row, key)) < expected);
         return query;
       },
+      gte: (key: string, expected: string) => {
+        predicates.push(
+          (row) =>
+            typeof value(row, key) === "string" &&
+            String(value(row, key)) >= expected,
+        );
+        return query;
+      },
       lte: (key: string, expected: string) => {
         predicates.push(
           (row) =>

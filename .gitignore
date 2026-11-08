@@ -13,3 +13,4 @@ bun.lockb
 dist
 **/dist
 *.tsbuildinfo
+sites/wallet-simulator/

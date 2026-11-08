@@ -119,7 +119,20 @@ export async function ingestWalletEvent(input: {
       .from("wallet_installations")
       .update({ last_event_at: new Date().toISOString() })
       .eq("id", installation.id);
+  }
+  if (data) {
     await reconcileWalletEvent(input.supabase, data.id);
+  } else {
+    // A previous attempt may have saved the event but failed during matching.
+    const { data: existing, error } = await input.supabase
+      .from("wallet_events")
+      .select("id, match_status")
+      .eq("installation_id", installation.id)
+      .eq("event_key", eventKey)
+      .single();
+    if (error) throw error;
+    if (existing.match_status === "unmatched")
+      await reconcileWalletEvent(input.supabase, existing.id);
   }
   return { duplicate: !data, eventId: data?.id ?? null };
 }

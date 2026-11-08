@@ -55,3 +55,33 @@ export const walletInstallationProvisionSchema =
 export type WalletTelemetryPayload = z.infer<
   typeof walletTelemetryPayloadSchema
 >;
+
+export const walletEvidenceSchema = z.object({
+  hasTrustedMatch: z.boolean(),
+  transactionTime: z
+    .object({
+      value: z.string(),
+      basis: z.enum(["authorized", "posted"]),
+    })
+    .nullable(),
+  observations: z.array(
+    z.object({
+      eventId: z.string(),
+      relation: z.enum(["trusted_match", "possible_match", "nearby"]),
+      occurredAt: z.string(),
+      city: z.string().nullable(),
+      region: z.string().nullable(),
+      country: z.string().nullable(),
+      matchStatus: z.enum([
+        "unmatched",
+        "provisional",
+        "matched",
+        "ambiguous",
+        "expired",
+      ]),
+      matchConfidence: z.enum(["low", "medium", "high"]).nullable(),
+    }),
+  ),
+});
+
+export type WalletEvidence = z.infer<typeof walletEvidenceSchema>;

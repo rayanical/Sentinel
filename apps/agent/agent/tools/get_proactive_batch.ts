@@ -7,7 +7,7 @@ import {
 
 export default defineTool({
   description:
-    "Load all persisted transaction snapshots and existing findings for the authenticated user's currently running proactive batch. Use this once to compare the whole sync before choosing which items need deeper investigation.",
+    "Load the transaction snapshots, current Wallet evidence, and persisted findings for the authenticated user's running proactive batch. Call at the start and again when new Wallet evidence arrives or a tool asks you to refresh.",
   inputSchema: proactiveBatchContextInputSchema,
   outputSchema: proactiveBatchContextSchema,
   execute(input, ctx) {

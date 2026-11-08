@@ -146,23 +146,11 @@ export async function reconcileWalletEvent(
   if (error) throw error;
   if (!event) return null;
   const occurredAt = new Date(event.occurred_at);
-  const fromDate = new Date(occurredAt.getTime() - WINDOW_MS)
-    .toISOString()
-    .slice(0, 10);
-  const toDate = new Date(occurredAt.getTime() + WINDOW_MS)
-    .toISOString()
-    .slice(0, 10);
-  const { data: transactions, error: transactionError } = await supabase
-    .from("transactions")
-    .select(
-      "id, amount, iso_currency_code, merchant_name, name, pending, datetime, authorized_datetime",
-    )
-    .eq("user_id", event.user_id)
-    .is("removed_at", null)
-    .gte("date", fromDate)
-    .lte("date", toDate)
-    .limit(100);
-  if (transactionError) throw transactionError;
+  const transactions = await walletCandidatesNear(
+    supabase,
+    event.user_id,
+    occurredAt,
+  );
   const decision = chooseWalletMatch(
     {
       amount: Number(event.amount),
@@ -171,16 +159,7 @@ export async function reconcileWalletEvent(
       merchant: event.merchant,
       occurredAt: event.occurred_at,
     },
-    transactions.map((transaction) => ({
-      amount: Number(transaction.amount),
-      authorizedDatetime: transaction.authorized_datetime,
-      currency: transaction.iso_currency_code,
-      datetime: transaction.datetime,
-      id: transaction.id,
-      merchant: transaction.merchant_name,
-      name: transaction.name,
-      pending: transaction.pending,
-    })),
+    transactions,
   );
   const best =
     decision.status === "provisional" || decision.status === "matched"
@@ -207,6 +186,72 @@ export async function reconcileWalletEvent(
     .eq("id", event.id);
   if (updateError) throw updateError;
   return decision;
+}
+
+export async function walletCandidatesNear(
+  supabase: Supabase,
+  userId: string,
+  occurredAt: Date,
+) {
+  const from = new Date(occurredAt.getTime() - WINDOW_MS).toISOString();
+  const to = new Date(occurredAt.getTime() + WINDOW_MS).toISOString();
+  // Walk every page: a truncated candidate set can turn an ambiguous match into
+  // a falsely confident one. Authorization time can precede the posting date.
+  const transactions: WalletCandidate[] = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error: transactionError } = await supabase
+      .from("transactions")
+      .select(
+        "id, amount, iso_currency_code, merchant_name, name, pending, datetime, authorized_datetime",
+      )
+      .eq("user_id", userId)
+      .is("removed_at", null)
+      .or(
+        `and(authorized_datetime.gte.${from},authorized_datetime.lte.${to}),and(authorized_datetime.is.null,datetime.gte.${from},datetime.lte.${to})`,
+      )
+      .order("id")
+      .range(offset, offset + pageSize - 1);
+    if (transactionError) throw transactionError;
+    transactions.push(
+      ...data.map((transaction) => ({
+        amount: Number(transaction.amount),
+        authorizedDatetime: transaction.authorized_datetime,
+        currency: transaction.iso_currency_code,
+        datetime: transaction.datetime,
+        id: transaction.id,
+        merchant: transaction.merchant_name,
+        name: transaction.name,
+        pending: transaction.pending,
+      })),
+    );
+    if (data.length < pageSize) break;
+  }
+  return transactions;
+}
+
+export function isTrustworthyWalletMatch(
+  wallet: WalletObservation,
+  transactionId: string,
+  candidates: WalletCandidate[],
+) {
+  const decision = chooseWalletMatch(wallet, candidates);
+  if (decision.status !== "matched" && decision.status !== "provisional")
+    return false;
+  const { match } = decision;
+  return (
+    match.candidate.id === transactionId &&
+    match.candidate.authorizedDatetime !== null &&
+    (match.reasons.includes("time_within_2m") ||
+      match.reasons.includes("time_within_15m")) &&
+    match.amountDifference === 0 &&
+    wallet.currency !== null &&
+    wallet.currency === match.candidate.currency &&
+    match.merchantSimilarity !== null &&
+    match.merchantSimilarity >= 0.8 &&
+    decision.ranked.filter((candidate) => candidate.score >= MINIMUM_SCORE)
+      .length === 1
+  );
 }
 
 export async function reconcilePlaidTransactions(

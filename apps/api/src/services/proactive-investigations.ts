@@ -22,6 +22,7 @@ import {
 import { createSupabaseServiceClient } from "../lib/supabase";
 import { getInvestigationTransactionSnapshots } from "./investigations";
 import { toJson, writeAuditLog } from "./plaid-items";
+import { getWalletEvidence } from "./wallet-evidence";
 
 const LEASE_SECONDS = 900;
 const MAX_ATTEMPTS = 3;
@@ -396,6 +397,64 @@ export async function getProactiveBatchContext(input: {
   const cases = caseIds.length
     ? await loadBatchCases(supabase, input.userId, caseIds)
     : new Map();
+  const walletEvidence = new Map<
+    string,
+    Awaited<ReturnType<typeof getWalletEvidence>>
+  >();
+  for (let index = 0; index < items.length; index += 8) {
+    const slice = items.slice(index, index + 8);
+    await Promise.all(
+      slice.map(async (item) => {
+        if (!item.transaction_id) return;
+        walletEvidence.set(
+          item.transaction_id,
+          await getWalletEvidence(supabase, {
+            userId: input.userId,
+            transactionId: item.transaction_id,
+          }),
+        );
+      }),
+    );
+  }
+  for (const item of items) {
+    if (!item.transaction_id || item.status !== "queued") continue;
+    const evidence = walletEvidence.get(item.transaction_id);
+    if (!evidence?.hasTrustedMatch) continue;
+    const observation = evidence.observations.find(
+      (entry) => entry.relation === "trusted_match",
+    );
+    if (!observation) continue;
+    const finding = proactiveBatchTriageFindingSchema.parse({
+      assessment: "likely_explained",
+      confidence: "high",
+      evidence: [
+        {
+          source: "wallet",
+          signal: "reassuring",
+          strength: "strong",
+          fact: "A Wallet payment observation matches this transaction.",
+          rationale:
+            "The amount, currency, merchant, and authorization time match uniquely.",
+          sourceReference: observation.eventId,
+        },
+      ],
+      missingEvidence: [],
+      summary: "A matching Wallet payment was observed on the user's device.",
+    });
+    const { data: updated, error } = await supabase
+      .from("proactive_investigation_batch_items")
+      .update({ status: "triaged", finding: toJson(finding) })
+      .eq("batch_id", batch.id)
+      .eq("transaction_id", item.transaction_id)
+      .eq("status", "queued")
+      .select("transaction_id")
+      .maybeSingle();
+    if (error) throw error;
+    if (updated) {
+      item.status = "triaged";
+      item.finding = toJson(finding);
+    }
+  }
   return proactiveBatchContextSchema.parse({
     batchId: batch.id,
     items: (items ?? []).map((item) => {
@@ -412,6 +471,7 @@ export async function getProactiveBatchContext(input: {
         changeType: item.change_type,
         status: item.status,
         transaction: item.transaction_snapshot,
+        walletEvidence: walletEvidence.get(item.transaction_id) ?? null,
         investigationId: item.investigation_id,
         finding: investigation?.result ?? item.finding ?? null,
       };
@@ -497,6 +557,19 @@ export async function completeProactiveBatch(input: {
       input.userId,
       decision.investigationIds,
     );
+    for (const id of decision.investigationIds) {
+      const transactionId = cases.get(id)?.transactionId;
+      if (!transactionId) continue;
+      const wallet = await getWalletEvidence(supabase, {
+        userId: input.userId,
+        transactionId,
+      });
+      if (wallet?.hasTrustedMatch)
+        throw new ProactiveBatchError(
+          "conflict",
+          "Wallet evidence changed. Reload the batch and exclude matched cases from the notification.",
+        );
+    }
     if (
       decision.investigationIds.some((id) => {
         const result = cases.get(id)?.result;
@@ -909,13 +982,64 @@ async function deliverProactiveBatch(input: {
     input.batch.user_id,
     input.decision.investigationIds,
   );
+  const eligibleCases = [];
+  for (const investigation of cases) {
+    const wallet = await getWalletEvidence(input.supabase, {
+      userId: input.batch.user_id,
+      transactionId: investigation.transactionId,
+    });
+    if (!wallet?.hasTrustedMatch) eligibleCases.push(investigation);
+  }
+  if (eligibleCases.length === 0) {
+    const { error } = await input.supabase
+      .from("proactive_investigation_batches")
+      .update({
+        notification_decision: toJson({
+          kind: "suppress",
+          rationale: "Wallet observations matched the cases before delivery.",
+        }),
+        result_message: null,
+      })
+      .eq("id", input.batch.id)
+      .eq("lease_token", input.leaseToken);
+    if (error) throw error;
+    await completeBatchDelivery(
+      input.supabase,
+      input.batch.id,
+      input.leaseToken,
+      "suppressed",
+    );
+    return { batchId: input.batch.id, status: "completed" as const };
+  }
+  const message =
+    eligibleCases.length === cases.length
+      ? input.decision.message
+      : `I found ${eligibleCases.length === 1 ? "a transaction" : "some transactions"} to check:\n\n${eligibleCases.map((item) => `${item.transaction.merchant ?? item.transaction.name}: ${item.transaction.amount.toFixed(2)} ${item.transaction.currency ?? ""}`).join("\n")}\n\nAsk me about ${eligibleCases.length === 1 ? "it" : "any of them"} and I can explain what I found.`.slice(
+          0,
+          3500,
+        );
+  if (eligibleCases.length !== cases.length) {
+    const { error } = await input.supabase
+      .from("proactive_investigation_batches")
+      .update({
+        notification_decision: toJson({
+          ...input.decision,
+          message,
+          investigationIds: eligibleCases.map((item) => item.investigationId),
+        }),
+        result_message: message,
+      })
+      .eq("id", input.batch.id)
+      .eq("lease_token", input.leaseToken);
+    if (error) throw error;
+  }
   const sent = await input.send({
     chatId,
     batchId: input.batch.id,
     deliveryId: input.batch.id,
     deliveryKind: "proactive_batch",
-    message: input.decision.message,
-    cases,
+    message,
+    cases: eligibleCases,
     userId: input.batch.user_id,
   });
   if (!sent) throw new ProactiveBatchFailure("telegram_unavailable");
@@ -931,7 +1055,7 @@ async function deliverProactiveBatch(input: {
     "proactive.batch.completed",
     input.batch.id,
     {
-      caseCount: cases.length,
+      caseCount: eligibleCases.length,
       delivered: true,
       operation: "deliver",
     },

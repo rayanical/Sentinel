@@ -15,6 +15,7 @@
       "!**/.workflow-data",
       "!dist",
       "!**/dist",
+      "!sites/wallet-simulator",
       "!**/routeTree.gen.ts"
     ]
   },
