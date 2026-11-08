@@ -23,6 +23,7 @@ import {
   walletTelemetryApiRoutes,
   walletTelemetryWebhookRoutes,
 } from "./routes/wallet-telemetry";
+import { drainInvestigationReminders } from "./services/investigation-reminders";
 import {
   getPlaidErrorCode,
   getPlaidErrorMessage,
@@ -93,6 +94,7 @@ if (import.meta.main) {
   const drainTimer = setInterval(() => {
     void drainPlaidWebhookEvents()
       .then(() => drainProactiveInvestigations())
+      .then(() => drainInvestigationReminders())
       .catch((error) => {
         console.error("Scheduled durable work drain failed", { error });
       });

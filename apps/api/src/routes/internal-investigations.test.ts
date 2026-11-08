@@ -85,8 +85,10 @@ function harness(options?: { startError?: Error; completeError?: Error }) {
           amount: 12,
           direction: "outflow",
           currency: "USD",
-          date: "2026-07-01",
-          datetime: null,
+          postedDate: "2026-07-01",
+          postedDatetime: null,
+          authorizedDate: null,
+          authorizedDatetime: null,
           pending: false,
           category: [],
           paymentChannel: null,
@@ -177,8 +179,10 @@ describe("internal investigation routes", () => {
           amount: 12,
           direction: "outflow",
           currency: "USD",
-          date: "2026-07-01",
-          datetime: null,
+          postedDate: "2026-07-01",
+          postedDatetime: null,
+          authorizedDate: null,
+          authorizedDatetime: null,
           pending: false,
           category: [],
           paymentChannel: null,
@@ -285,5 +289,91 @@ describe("internal investigation routes", () => {
     expect(JSON.stringify([...missing.logs, ...conflict.logs])).not.toContain(
       "private",
     );
+  });
+});
+
+describe("case context and response routes", () => {
+  test("binds fresh-session case reads and responses to JWT identity", async () => {
+    process.env.SENTINEL_AGENT_AUTH_SECRET = secret;
+    const calls: unknown[] = [];
+    const logs: unknown[] = [];
+    const app = createInternalInvestigationRoutes({
+      createSupabase: () =>
+        ({
+          from: () => ({
+            insert: async (row: unknown) => {
+              logs.push(row);
+              return { error: null };
+            },
+          }),
+        }) as never,
+      find: async (input) => {
+        calls.push({
+          operation: "find",
+          userId: input.userId,
+          query: input.query,
+        });
+        return { cases: [], nextBefore: null };
+      },
+      act: async (input) => {
+        calls.push({
+          operation: "action",
+          userId: input.userId,
+          command: input.command,
+          sessionId: input.sessionId,
+        });
+        return { kind: "recorded", context: {} as never };
+      },
+    });
+    const headers = {
+      Authorization: await auth("trusted-user"),
+      "Content-Type": "application/json",
+      "X-Eve-Session-Id": "fresh-session",
+    };
+    const found = await app.request("/contexts", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ selector: { kind: "recent_alerts", limit: 5 } }),
+    });
+    const responded = await app.request("/action", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        investigationId,
+        action: { kind: "unrecognized" },
+      }),
+    });
+    expect(found.status).toBe(200);
+    expect(responded.status).toBe(200);
+    expect(calls).toEqual([
+      {
+        operation: "find",
+        userId: "trusted-user",
+        query: { selector: { kind: "recent_alerts", limit: 5 } },
+      },
+      {
+        operation: "action",
+        userId: "trusted-user",
+        command: { investigationId, action: { kind: "unrecognized" } },
+        sessionId: "fresh-session",
+      },
+    ]);
+    expect(logs[1]).toMatchObject({
+      action: "agent.investigation.action_recorded",
+      entity_id: investigationId,
+      user_id: "trusted-user",
+      metadata: { kind: "unrecognized" },
+    });
+    const rejected = await app.request("/action", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        investigationId,
+        action: { kind: "recognized" },
+        userId: "attacker",
+      }),
+    });
+    expect(rejected.status).toBe(400);
+    expect(calls).toHaveLength(2);
   });
 });

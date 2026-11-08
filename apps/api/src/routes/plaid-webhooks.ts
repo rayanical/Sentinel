@@ -6,6 +6,7 @@ import {
   PlaidWebhookVerificationError,
   verifyPlaidWebhook,
 } from "../lib/plaid-webhook-verification";
+import { drainInvestigationReminders } from "../services/investigation-reminders";
 import { PlaidSyncBusyError } from "../services/plaid-transaction-sync";
 import {
   drainPlaidWebhookEvents,
@@ -103,8 +104,9 @@ export const plaidWebhookProcessorRoutes = new Hono<ApiEnv>().post(
 
     const results = await drainPlaidWebhookEvents();
     const proactiveResults = await drainProactiveInvestigations();
+    const reminderResults = await drainInvestigationReminders();
 
-    return c.json({ ok: true, proactiveResults, results });
+    return c.json({ ok: true, proactiveResults, reminderResults, results });
   },
 );
 

@@ -54,6 +54,10 @@ describe("proactive execution boundary", () => {
     });
     expect(request.userId).toBe("trusted-user");
     expect(request.messageText).toContain("transaction-123");
+    expect(request.messageText).toContain("Call start_investigation directly");
+    expect(request.messageText).toContain(
+      "do not call query_transactions to resolve it first",
+    );
     expect(request).not.toHaveProperty("eveSessionState");
   });
 

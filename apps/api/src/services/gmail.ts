@@ -1,12 +1,16 @@
 import { parseServerEnv } from "@sentinel/config";
 import {
+  type CreateGmailDraftInput,
   connectGmailOutputSchema,
+  createGmailDraftInputSchema,
+  createGmailDraftOutputSchema,
   type GmailMessage,
   type SearchGmailInput,
   searchGmailInputSchema,
   searchGmailOutputSchema,
 } from "@sentinel/schemas";
 import { convert } from "html-to-text";
+import { z } from "zod";
 
 const TOOLKIT = "gmail";
 type RuntimeEnv = Record<string, string | undefined>;
@@ -16,7 +20,8 @@ export type GmailFailure =
   | "already_connected"
   | "tool_missing"
   | "rate_limited"
-  | "temporary_failure";
+  | "temporary_failure"
+  | "authorization_required";
 
 export interface GmailProviderClient {
   findActiveConnection(input: {
@@ -28,7 +33,7 @@ export interface GmailProviderClient {
     callbackUrl?: string;
     userId: string;
   }): Promise<{ redirectUrl?: string | null }>;
-  search(input: {
+  execute(input: {
     actionSlug: string;
     arguments: Record<string, unknown>;
     userId: string;
@@ -322,7 +327,19 @@ export function classifyGmailError(error: unknown): GmailFailure {
   if (has(/TOOL[_-]?NOT[_-]?FOUND|TOOLNOTFOUND/)) return "tool_missing";
   if (has(/^429$|RATE[_-]?LIMIT(?:ED)?|TOO[_-]?MANY[_-]?REQUESTS/))
     return "rate_limited";
+  if (
+    has(
+      /^403$|PERMISSION_DENIED|INSUFFICIENT[_-]?PERMISSIONS|INSUFFICIENT[_-]?SCOPE/,
+    )
+  )
+    return "authorization_required";
   const message = error instanceof Error ? error.message.toLowerCase() : "";
+  if (
+    /insufficient.*(?:permission|scope)|permission denied|not authorized.*scope/.test(
+      message,
+    )
+  )
+    return "authorization_required";
   if (/connected account (?:was )?not found|auth[_ ]required/.test(message))
     return "not_connected";
   if (/multiple connected accounts/.test(message)) return "already_connected";
@@ -362,7 +379,7 @@ export function createComposioGmailClient(apiKey: string): GmailProviderClient {
       );
       return { redirectUrl: request.redirectUrl };
     },
-    async search(input) {
+    async execute(input) {
       const client = await instance;
       return client.tools.execute(input.actionSlug, {
         arguments: input.arguments,
@@ -439,7 +456,7 @@ export async function searchGmail(
   const client =
     dependencies?.client ?? createComposioGmailClient(env.COMPOSIO_API_KEY);
   try {
-    const response = await client.search({
+    const response = await client.execute({
       actionSlug: env.COMPOSIO_GMAIL_FETCH_EMAILS_ACTION,
       arguments: {
         include_payload: true,
@@ -457,6 +474,95 @@ export async function searchGmail(
         provider: "gmail",
         status: "not_connected",
         messages: [],
+      });
+    throw error;
+  }
+}
+
+export class GmailDraftRecipientError extends Error {}
+
+function actionData(response: unknown) {
+  const outer = record(response);
+  if (outer?.successful === false) {
+    const failure = new Error(text(outer.error) ?? "Gmail action failed");
+    Object.assign(failure, { cause: outer });
+    throw failure;
+  }
+  return record(outer?.data ?? outer?.result ?? outer?.response) ?? outer;
+}
+
+function headerEmails(header: string | undefined) {
+  if (!header) return [];
+  return Array.from(
+    header.matchAll(/<([^<>]+)>|([^\s<>,;]+@[^\s<>,;]+)/g),
+  ).flatMap((match) => {
+    const value = (match[1] ?? match[2] ?? "").trim().toLowerCase();
+    return z.email().safeParse(value).success ? [value] : [];
+  });
+}
+
+export async function createGmailDraft(
+  userId: string,
+  input: CreateGmailDraftInput,
+  dependencies?: { client?: GmailProviderClient; env?: RuntimeEnv },
+) {
+  const parsed = createGmailDraftInputSchema.parse(input);
+  const env = parseServerEnv(dependencies?.env ?? process.env);
+  if (!env.COMPOSIO_API_KEY)
+    return createGmailDraftOutputSchema.parse({
+      provider: "gmail",
+      status: "not_configured",
+    });
+  const client =
+    dependencies?.client ?? createComposioGmailClient(env.COMPOSIO_API_KEY);
+  const providerUserId = `sentinel:${userId}`;
+  try {
+    if (parsed.recipient.kind === "gmail_evidence") {
+      const response = await client.execute({
+        actionSlug: env.COMPOSIO_GMAIL_FETCH_MESSAGE_ACTION,
+        userId: providerUserId,
+        arguments: { message_id: parsed.recipient.messageId, user_id: "me" },
+      });
+      const data = actionData(response);
+      const message = projectGmailMessage(record(data?.message) ?? data);
+      const addresses = message
+        ? [message.from, ...message.to, ...message.cc].flatMap(headerEmails)
+        : [];
+      if (
+        message?.messageId !== parsed.recipient.messageId ||
+        !addresses.includes(parsed.recipient.email.toLowerCase())
+      )
+        throw new GmailDraftRecipientError(
+          "Recipient was not present in the selected Gmail evidence. Ask the user for a verified address.",
+        );
+    }
+    const response = await client.execute({
+      actionSlug: env.COMPOSIO_GMAIL_CREATE_DRAFT_ACTION,
+      userId: providerUserId,
+      arguments: {
+        recipient_email: parsed.recipient.email,
+        subject: parsed.subject,
+        body: parsed.body,
+        is_html: false,
+        user_id: "me",
+      },
+    });
+    const data = actionData(response);
+    const draft = record(data?.draft);
+    const draftId = text(
+      data?.draft_id ?? data?.draftId ?? data?.id ?? draft?.id,
+    );
+    return createGmailDraftOutputSchema.parse(
+      draftId
+        ? { provider: "gmail", status: "created", draftId }
+        : { provider: "gmail", status: "unknown" },
+    );
+  } catch (error) {
+    const failure = classifyGmailError(error);
+    if (failure === "not_connected" || failure === "authorization_required")
+      return createGmailDraftOutputSchema.parse({
+        provider: "gmail",
+        status: failure,
       });
     throw error;
   }

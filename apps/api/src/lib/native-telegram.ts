@@ -5,7 +5,9 @@ import type { InvestigationResult } from "@sentinel/schemas";
 export async function sendInvestigationAlert(input: {
   chatId: number;
   investigationId: string;
-  jobId: string;
+  deliveryId: string;
+  deliveryKind: "proactive" | "reminder";
+  transactionId: string;
   message: string;
   result: InvestigationResult;
   userId: string;
@@ -27,7 +29,9 @@ export async function sendInvestigationAlert(input: {
     body: JSON.stringify({
       chatId: input.chatId,
       investigationId: input.investigationId,
-      jobId: input.jobId,
+      deliveryId: input.deliveryId,
+      deliveryKind: input.deliveryKind,
+      transactionId: input.transactionId,
       message: input.message,
       result: input.result,
     }),

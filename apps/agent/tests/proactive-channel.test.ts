@@ -77,7 +77,9 @@ describe("proactive Telegram channel", () => {
         body: JSON.stringify({
           chatId: 42,
           investigationId,
-          jobId,
+          deliveryId: jobId,
+          deliveryKind: "proactive",
+          transactionId: "40000000-0000-4000-8000-000000000001",
           message: "This charge looks unusual.",
           result,
         }),

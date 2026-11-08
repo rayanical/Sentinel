@@ -8,6 +8,12 @@ import {
   type CompleteInvestigationInput,
   completeInvestigationInputSchema,
   completeInvestigationOutputSchema,
+  type FindInvestigationContextsInput,
+  findInvestigationContextsInputSchema,
+  findInvestigationContextsOutputSchema,
+  type InvestigationActionInput,
+  investigationActionInputSchema,
+  investigationActionOutputSchema,
   type StartInvestigationInput,
   startInvestigationInputSchema,
   startInvestigationOutputSchema,
@@ -16,7 +22,7 @@ import {
 type RuntimeEnv = Record<string, string | undefined>;
 
 async function callInvestigationApi(
-  path: "start" | "complete",
+  path: "start" | "complete" | "contexts" | "action",
   body: unknown,
   auth: AgentSessionAuth | null | undefined,
   sessionId: string,
@@ -89,9 +95,43 @@ export async function completeInvestigation(
   );
 }
 
+export async function findInvestigationContexts(
+  input: FindInvestigationContextsInput,
+  auth: AgentSessionAuth | null | undefined,
+  sessionId: string,
+  dependencies?: { env?: RuntimeEnv; fetch?: typeof fetch },
+) {
+  const parsed = findInvestigationContextsInputSchema.parse(input);
+  return findInvestigationContextsOutputSchema.parse(
+    await callInvestigationApi(
+      "contexts",
+      parsed,
+      auth,
+      sessionId,
+      dependencies,
+    ),
+  );
+}
+
+export async function applyInvestigationAction(
+  input: InvestigationActionInput,
+  auth: AgentSessionAuth | null | undefined,
+  sessionId: string,
+  dependencies?: { env?: RuntimeEnv; fetch?: typeof fetch },
+) {
+  const parsed = investigationActionInputSchema.parse(input);
+  return investigationActionOutputSchema.parse(
+    await callInvestigationApi("action", parsed, auth, sessionId, dependencies),
+  );
+}
+
 export {
   completeInvestigationInputSchema,
   completeInvestigationOutputSchema,
+  findInvestigationContextsInputSchema,
+  findInvestigationContextsOutputSchema,
+  investigationActionInputSchema,
+  investigationActionOutputSchema,
   startInvestigationInputSchema,
   startInvestigationOutputSchema,
 };

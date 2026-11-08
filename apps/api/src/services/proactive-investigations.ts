@@ -178,7 +178,9 @@ export async function processProactiveInvestigation(
     const sent = await (dependencies.send ?? sendInvestigationAlert)({
       chatId,
       investigationId: investigation.id,
-      jobId: job.id,
+      deliveryId: job.id,
+      deliveryKind: "proactive",
+      transactionId: job.transaction_id,
       message: reply,
       result,
       userId: job.user_id,
@@ -234,8 +236,8 @@ export function buildProactiveAgentRequest(
 ) {
   return {
     messageText: [
-      "This is a proactive transaction investigation triggered by a new posted transaction.",
-      `Investigate the exact transaction with ID ${job.transaction_id}.`,
+      "This is a trusted server-originated proactive transaction investigation triggered by a new financial event.",
+      `The already-resolved internal transaction UUID is ${job.transaction_id}. Call start_investigation directly with this exact transactionId; do not call query_transactions to resolve it first. The start tool verifies ownership and returns the authoritative transaction.`,
       "Use the transaction-investigation skill, call start_investigation and complete_investigation, then return one concise plain-text message for the user.",
       "Do not ask for permission merely to investigate. Do not take any external financial action.",
     ].join(" "),
@@ -324,7 +326,10 @@ async function persistResult(
   if (error) throw error;
 }
 
-async function resolvePrivateTelegramChat(supabase: Supabase, userId: string) {
+export async function resolvePrivateTelegramChat(
+  supabase: Supabase,
+  userId: string,
+) {
   const { data, error } = await supabase
     .from("telegram_links")
     .select("telegram_chat_id, telegram_user_id")

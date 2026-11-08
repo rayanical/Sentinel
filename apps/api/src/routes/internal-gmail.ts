@@ -1,5 +1,6 @@
 import {
   connectGmailInputSchema,
+  createGmailDraftInputSchema,
   searchGmailInputSchema,
 } from "@sentinel/schemas";
 import { Hono } from "hono";
@@ -8,13 +9,21 @@ import { agentAuthMiddleware } from "../middleware/agent-auth";
 import {
   classifyGmailError,
   connectGmail,
+  createGmailDraft,
+  GmailDraftRecipientError,
   searchGmail,
 } from "../services/gmail";
+import {
+  getOwnedInvestigationContext,
+  InvestigationError,
+} from "../services/investigations";
 import type { ApiEnv } from "../types";
 
 interface GmailRouteDependencies {
   connect?: typeof connectGmail;
   search?: typeof searchGmail;
+  draft?: typeof createGmailDraft;
+  getCase?: typeof getOwnedInvestigationContext;
   createSupabase?: typeof createSupabaseServiceClient;
   timeoutMs?: number;
 }
@@ -24,12 +33,83 @@ export function createInternalGmailRoutes(
 ) {
   const connect = dependencies.connect ?? connectGmail;
   const search = dependencies.search ?? searchGmail;
+  const draft = dependencies.draft ?? createGmailDraft;
+  const getCase = dependencies.getCase ?? getOwnedInvestigationContext;
   const createSupabase =
     dependencies.createSupabase ?? createSupabaseServiceClient;
   const timeoutMs = dependencies.timeoutMs ?? 10_000;
 
   return new Hono<ApiEnv>()
     .use("*", agentAuthMiddleware)
+    .post("/draft", async (c) => {
+      const userId = c.get("userId");
+      const sessionId = c.req.header("X-Eve-Session-Id") ?? "unknown";
+      const supabase = createSupabase();
+      let safeInput:
+        | {
+            investigationId: string;
+            purpose: string;
+            recipientSource: string;
+            subjectLength: number;
+            bodyLength: number;
+          }
+        | undefined;
+      try {
+        const input = createGmailDraftInputSchema.parse(await c.req.json());
+        safeInput = {
+          investigationId: input.investigationId,
+          purpose: input.purpose,
+          recipientSource: input.recipient.kind,
+          subjectLength: input.subject.length,
+          bodyLength: input.body.length,
+        };
+        await getCase({
+          supabase,
+          userId,
+          investigationId: input.investigationId,
+        });
+        const result = await withTimeout(
+          () => draft(userId, input),
+          dependencies.timeoutMs ?? 25_000,
+        );
+        await audit(supabase, userId, "agent.tool.gmail_draft.completed", {
+          operation: "draft",
+          ...safeInput,
+          status: result.status,
+          sessionId,
+        });
+        return c.json(result);
+      } catch (error) {
+        const invalid =
+          error instanceof GmailDraftRecipientError ||
+          (error instanceof Error && error.name === "ZodError");
+        const notFound =
+          error instanceof InvestigationError && error.kind === "not_found";
+        await audit(supabase, userId, "agent.tool.gmail_draft.failed", {
+          operation: "draft",
+          ...safeInput,
+          failure: invalid
+            ? "invalid_request"
+            : notFound
+              ? "case_not_found"
+              : classifyGmailError(error),
+          sessionId,
+        }).catch(() => undefined);
+        if (error instanceof GmailTimeoutError)
+          return c.json({ provider: "gmail", status: "unknown" });
+        return c.json(
+          {
+            error: "gmail_draft_failed",
+            message: invalid
+              ? "Draft request or recipient evidence is invalid; use a verified address"
+              : notFound
+                ? "Investigation was not found"
+                : "Draft save could not be confirmed. Check Gmail Drafts before trying again.",
+          },
+          invalid ? 400 : notFound ? 404 : statusFor(classifyGmailError(error)),
+        );
+      }
+    })
     .post("/connect", async (c) => {
       const userId = c.get("userId");
       const sessionId = c.req.header("X-Eve-Session-Id") ?? "unknown";
@@ -124,15 +204,23 @@ function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number) {
     operation(),
     new Promise<never>((_, reject) => {
       timer = setTimeout(
-        () => reject(new Error("Gmail operation timed out")),
+        () => reject(new GmailTimeoutError("Gmail operation timed out")),
         timeoutMs,
       );
     }),
   ]).finally(() => clearTimeout(timer));
 }
 
-function statusFor(failure: ReturnType<typeof classifyGmailError>): 429 | 503 {
-  return failure === "rate_limited" ? 429 : 503;
+class GmailTimeoutError extends Error {}
+
+function statusFor(
+  failure: ReturnType<typeof classifyGmailError>,
+): 403 | 429 | 503 {
+  return failure === "authorization_required"
+    ? 403
+    : failure === "rate_limited"
+      ? 429
+      : 503;
 }
 
 async function audit(

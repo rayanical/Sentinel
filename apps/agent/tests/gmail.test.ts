@@ -59,7 +59,7 @@ describe("thin Gmail tools", () => {
     expect(output.status).toBe("connected");
   });
 
-  test("has no Composio import and exposes no Gmail writes", async () => {
+  test("has no Composio import and exposes draft creation without sending", async () => {
     const helper = await readFile(
       new URL("../agent/lib/gmail_helpers.ts", import.meta.url),
       "utf8",
@@ -68,9 +68,46 @@ describe("thin Gmail tools", () => {
     const files = (
       await readdir(new URL("../agent/tools/", import.meta.url))
     ).filter((file) => file.includes("gmail"));
-    expect(files.sort()).toEqual(["connect_gmail.ts", "search_gmail.ts"]);
-    expect(files.join(" ")).not.toMatch(
-      /send|reply|draft|delete|label|forward/i,
-    );
+    expect(files.sort()).toEqual([
+      "connect_gmail.ts",
+      "create_gmail_draft.ts",
+      "search_gmail.ts",
+    ]);
+    expect(files.join(" ")).not.toMatch(/send|reply|delete|label|forward/i);
   });
+});
+
+test("draft creation stays behind Hono and carries exact case plus recipient provenance", async () => {
+  const { createGmailDraft } = await import("../agent/lib/gmail_helpers");
+  let call: { url?: string; body?: unknown; auth?: string } = {};
+  const input = {
+    investigationId: "33333333-3333-4333-8333-333333333333",
+    purpose: "refund_request" as const,
+    recipient: {
+      kind: "gmail_evidence" as const,
+      messageId: "receipt-id",
+      email: "support@store.example",
+    },
+    subject: "Refund request",
+    body: "Please review my duplicate charge.",
+  };
+  const output = await createGmailDraft(input, auth, "chat", {
+    env,
+    fetch: (async (url: string, init?: RequestInit) => {
+      call = {
+        url,
+        body: JSON.parse(String(init?.body)),
+        auth: new Headers(init?.headers).get("Authorization") ?? undefined,
+      };
+      return Response.json({
+        provider: "gmail",
+        status: "created",
+        draftId: "draft-id",
+      });
+    }) as typeof fetch,
+  });
+  expect(call.url).toBe("http://api.test/internal/gmail/draft");
+  expect(call.auth).toStartWith("Bearer ");
+  expect(call.body).toEqual(input);
+  expect(output).toMatchObject({ status: "created", draftId: "draft-id" });
 });

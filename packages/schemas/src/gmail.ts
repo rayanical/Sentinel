@@ -43,3 +43,43 @@ export const searchGmailOutputSchema = z.object({
 
 export type SearchGmailInput = z.input<typeof searchGmailInputSchema>;
 export type GmailMessage = z.infer<typeof gmailMessageSchema>;
+
+export const createGmailDraftInputSchema = z
+  .object({
+    investigationId: z.uuid(),
+    purpose: z.enum(["refund_request", "bank_dispute"]),
+    recipient: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("user_provided"), email: z.email() }).strict(),
+      z
+        .object({
+          kind: z.literal("gmail_evidence"),
+          messageId: z.string().trim().min(1).max(200),
+          email: z.email(),
+        })
+        .strict(),
+    ]),
+    subject: z.string().trim().min(1).max(200),
+    body: z.string().trim().min(1).max(12_000),
+  })
+  .strict();
+export const createGmailDraftOutputSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      provider: z.literal("gmail"),
+      status: z.literal("created"),
+      draftId: z.string().min(1),
+    })
+    .strict(),
+  z
+    .object({
+      provider: z.literal("gmail"),
+      status: z.enum([
+        "not_connected",
+        "not_configured",
+        "authorization_required",
+        "unknown",
+      ]),
+    })
+    .strict(),
+]);
+export type CreateGmailDraftInput = z.infer<typeof createGmailDraftInputSchema>;

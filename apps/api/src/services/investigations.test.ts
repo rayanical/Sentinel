@@ -171,6 +171,7 @@ describe("investigation service", () => {
     const h = startHarness({
       ...transaction,
       payment_channel: "in store",
+      authorized_datetime: "2026-07-01T12:00:00Z",
       location: { city: "New York", region: "NY", country: "US" },
     });
     const output = await startInvestigation({

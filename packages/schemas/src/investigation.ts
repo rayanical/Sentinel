@@ -79,8 +79,29 @@ export const investigationTransactionSchema = z
     amount: z.number().finite().nonnegative(),
     direction: z.enum(["inflow", "outflow"]),
     currency: z.string().nullable(),
-    date: z.iso.date(),
-    datetime: z.string().datetime().nullable(),
+    postedDate: z.iso
+      .date()
+      .describe(
+        "Plaid date: posting date for a posted transaction; provisional transaction date while pending.",
+      ),
+    postedDatetime: z.iso
+      .datetime({ offset: true })
+      .nullable()
+      .describe(
+        "Plaid datetime, separate from authorization; not a purchase-time anchor.",
+      ),
+    authorizedDate: z.iso
+      .date()
+      .nullable()
+      .describe(
+        "Date Plaid says the transaction was authorized; date-only timing cannot establish a precise location conflict.",
+      ),
+    authorizedDatetime: z.iso
+      .datetime({ offset: true })
+      .nullable()
+      .describe(
+        "Authorization instant when supplied by Plaid; use this for precise purchase-time comparisons.",
+      ),
     pending: z.boolean(),
     category: z.array(z.string()),
     paymentChannel: z.string().nullable(),
@@ -98,6 +119,7 @@ export const startInvestigationInputSchema = z
   .object({
     transactionId: z.uuid(),
     progressMessage: boundedText(160),
+    followUpOf: z.uuid().optional(),
   })
   .strict();
 export const startInvestigationOutputSchema = z
@@ -134,4 +156,178 @@ export type StartInvestigationInput = z.infer<
 >;
 export type CompleteInvestigationInput = z.infer<
   typeof completeInvestigationInputSchema
+>;
+
+export const investigationReminderSchema = z
+  .object({
+    id: z.uuid(),
+    dueAt: z.iso.datetime({ offset: true }),
+    deliveredAt: z.iso.datetime({ offset: true }).nullable(),
+  })
+  .strict();
+
+const actionBase = z.object({
+  id: z.uuid(),
+  at: z.iso.datetime({ offset: true }),
+  transactionId: z.uuid(),
+});
+export const investigationActionRecordSchema = z.discriminatedUnion("kind", [
+  actionBase.extend({ kind: z.literal("recognized") }).strict(),
+  actionBase.extend({ kind: z.literal("unrecognized") }).strict(),
+  actionBase
+    .extend({
+      kind: z.literal("investigate_further"),
+      followUpInvestigationId: z.uuid(),
+    })
+    .strict(),
+  actionBase
+    .extend({
+      kind: z.literal("remind_later"),
+      reminderId: z.uuid(),
+      dueAt: z.iso.datetime({ offset: true }),
+    })
+    .strict(),
+]);
+
+export const investigationCaseStateSchema = z
+  .object({
+    transactionSnapshot: investigationTransactionSchema,
+    actions: z.array(investigationActionRecordSchema).max(50).default([]),
+    reminder: investigationReminderSchema.nullable().default(null),
+    reopenedFrom: z.uuid().optional(),
+  })
+  .strict();
+
+export const investigationMetadataSchema = z
+  .object({
+    evidenceRequirements: z.object({ calendar: z.boolean() }).optional(),
+    case: investigationCaseStateSchema.optional(),
+  })
+  .passthrough();
+
+export const investigationContextSchema = z
+  .object({
+    investigationId: z.uuid(),
+    transactionId: z.uuid(),
+    transaction: investigationTransactionSchema,
+    snapshotSource: z.enum(["at_start", "current_transaction"]),
+    triggerType: z.enum(["manual", "webhook"]),
+    createdAt: z.iso.datetime({ offset: true }),
+    completedAt: z.iso.datetime({ offset: true }).nullable(),
+    alertDeliveredAt: z.iso.datetime({ offset: true }).nullable(),
+    result: investigationResultSchema,
+    actions: z.array(investigationActionRecordSchema).max(50),
+    reminder: investigationReminderSchema.nullable(),
+  })
+  .strict();
+
+export const findInvestigationContextsInputSchema = z
+  .object({
+    selector: z.discriminatedUnion("kind", [
+      z
+        .object({
+          kind: z.literal("recent_alerts"),
+          limit: z.number().int().min(1).max(10).default(5),
+          before: z.iso.datetime({ offset: true }).optional(),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal("recent"),
+          limit: z.number().int().min(1).max(10).default(5),
+          before: z.iso.datetime({ offset: true }).optional(),
+        })
+        .strict(),
+      z
+        .object({ kind: z.literal("investigation"), investigationId: z.uuid() })
+        .strict(),
+      z
+        .object({
+          kind: z.literal("transaction"),
+          transactionId: z.uuid(),
+          limit: z.number().int().min(1).max(10).default(5),
+        })
+        .strict(),
+    ]),
+  })
+  .strict();
+export const findInvestigationContextsOutputSchema = z
+  .object({
+    cases: z.array(investigationContextSchema).max(10),
+    nextBefore: z.iso.datetime({ offset: true }).nullable(),
+  })
+  .strict();
+
+export const investigationActionInputSchema = z
+  .object({
+    investigationId: z.uuid(),
+    action: z.discriminatedUnion("kind", [
+      z.object({ kind: z.literal("recognized") }).strict(),
+      z.object({ kind: z.literal("unrecognized") }).strict(),
+      z
+        .object({
+          kind: z.literal("investigate_further"),
+          progressMessage: boundedText(160),
+        })
+        .strict(),
+      z
+        .object({
+          kind: z.literal("remind_later"),
+          when: z.discriminatedUnion("kind", [
+            z
+              .object({
+                kind: z.literal("after"),
+                minutes: z.number().int().min(1).max(43_200),
+              })
+              .strict(),
+            z
+              .object({
+                kind: z.literal("at"),
+                datetime: z.iso.datetime({ offset: true }),
+              })
+              .strict(),
+          ]),
+        })
+        .strict(),
+    ]),
+  })
+  .strict();
+export const investigationActionOutputSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("recorded"),
+      context: investigationContextSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("reminder_scheduled"),
+      context: investigationContextSchema,
+      reminder: investigationReminderSchema,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("investigation_started"),
+      priorInvestigationId: z.uuid(),
+      run: startInvestigationOutputSchema,
+    })
+    .strict(),
+]);
+
+export type InvestigationTransaction = z.infer<
+  typeof investigationTransactionSchema
+>;
+export type InvestigationContext = z.infer<typeof investigationContextSchema>;
+export type InvestigationActionRecord = z.infer<
+  typeof investigationActionRecordSchema
+>;
+export type InvestigationCaseState = z.infer<
+  typeof investigationCaseStateSchema
+>;
+export type InvestigationActionInput = z.infer<
+  typeof investigationActionInputSchema
+>;
+export type FindInvestigationContextsInput = z.input<
+  typeof findInvestigationContextsInputSchema
 >;

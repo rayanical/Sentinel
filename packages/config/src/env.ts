@@ -23,6 +23,12 @@ const serverEnvSchema = z.object({
   COMPOSIO_GMAIL_AUTH_CONFIG_ID: z.string().optional(),
   COMPOSIO_GMAIL_CALLBACK_URL: z.string().url().optional(),
   COMPOSIO_GMAIL_FETCH_EMAILS_ACTION: z.string().default("GMAIL_FETCH_EMAILS"),
+  COMPOSIO_GMAIL_FETCH_MESSAGE_ACTION: z
+    .string()
+    .default("GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"),
+  COMPOSIO_GMAIL_CREATE_DRAFT_ACTION: z
+    .string()
+    .default("GMAIL_CREATE_EMAIL_DRAFT"),
   TAVILY_API_KEY: z.string().optional(),
   PLAID_CLIENT_ID: z.string().optional(),
   PLAID_SECRET: z.string().optional(),

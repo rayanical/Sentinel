@@ -53,6 +53,12 @@ Implementation threads should:
 
 Do not parallelize too early. For the first slice, define the schema/RLS contract before spinning up API, web, Telegram, or agent-loop implementation threads.
 
+### Subagent model limits
+
+- Use only `gpt-6.1-terra` (maximum `medium` reasoning effort) or `gpt-6-luna` (any available reasoning effort) for spawned agents.
+- Never spawn `gpt-6.1-sol` or `gpt-6-astra` agents.
+- When a skill's default conflicts, override it with an allowed model or do the work without a subagent.
+
 ## Stack
 
 Runtime and workspace:

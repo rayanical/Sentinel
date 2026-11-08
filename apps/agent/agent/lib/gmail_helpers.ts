@@ -5,8 +5,11 @@ import {
   signAgentToken,
 } from "@sentinel/core";
 import {
+  type CreateGmailDraftInput,
   connectGmailInputSchema,
   connectGmailOutputSchema,
+  createGmailDraftInputSchema,
+  createGmailDraftOutputSchema,
   type SearchGmailInput,
   searchGmailInputSchema,
   searchGmailOutputSchema,
@@ -18,7 +21,7 @@ function runtimeEnv() {
 }
 
 async function callGmailApi(
-  path: "connect" | "search",
+  path: "connect" | "search" | "draft",
   body: unknown,
   auth: AgentSessionAuth | null | undefined,
   sessionId: string,
@@ -43,7 +46,7 @@ async function callGmailApi(
       },
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(12_000),
+      signal: AbortSignal.timeout(path === "draft" ? 30_000 : 12_000),
     },
   );
   if (!response.ok) {
@@ -77,9 +80,23 @@ export async function searchGmail(
   );
 }
 
+export async function createGmailDraft(
+  input: CreateGmailDraftInput,
+  auth: AgentSessionAuth | null | undefined,
+  sessionId: string,
+  dependencies?: { env?: RuntimeEnv; fetch?: typeof fetch },
+) {
+  const parsed = createGmailDraftInputSchema.parse(input);
+  return createGmailDraftOutputSchema.parse(
+    await callGmailApi("draft", parsed, auth, sessionId, dependencies),
+  );
+}
+
 export {
   connectGmailInputSchema,
   connectGmailOutputSchema,
+  createGmailDraftInputSchema,
+  createGmailDraftOutputSchema,
   searchGmailInputSchema,
   searchGmailOutputSchema,
 };

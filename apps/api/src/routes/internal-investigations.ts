@@ -1,5 +1,7 @@
 import {
   completeInvestigationInputSchema,
+  findInvestigationContextsInputSchema,
+  investigationActionInputSchema,
   startInvestigationInputSchema,
 } from "@sentinel/schemas";
 import { Hono } from "hono";
@@ -7,7 +9,9 @@ import { notifyAgentProgress } from "../lib/agent-progress";
 import { createSupabaseServiceClient } from "../lib/supabase";
 import { agentAuthMiddleware } from "../middleware/agent-auth";
 import {
+  applyInvestigationAction,
   completeInvestigation,
+  findInvestigationContexts,
   InvestigationError,
   investigationAuditSummary,
   startInvestigation,
@@ -19,6 +23,8 @@ export function createInternalInvestigationRoutes(
     createSupabase?: typeof createSupabaseServiceClient;
     start?: typeof startInvestigation;
     complete?: typeof completeInvestigation;
+    find?: typeof findInvestigationContexts;
+    act?: typeof applyInvestigationAction;
     notifyStarted?: typeof notifyInvestigationStarted;
   } = {},
 ) {
@@ -26,10 +32,84 @@ export function createInternalInvestigationRoutes(
     dependencies.createSupabase ?? createSupabaseServiceClient;
   const start = dependencies.start ?? startInvestigation;
   const complete = dependencies.complete ?? completeInvestigation;
+  const find = dependencies.find ?? findInvestigationContexts;
+  const act = dependencies.act ?? applyInvestigationAction;
   const notifyStarted =
     dependencies.notifyStarted ?? notifyInvestigationStarted;
   return new Hono<ApiEnv>()
     .use("*", agentAuthMiddleware)
+    .post("/contexts", async (c) => {
+      const userId = c.get("userId");
+      const sessionId = c.req.header("X-Eve-Session-Id") ?? "unknown";
+      const supabase = createSupabase();
+      try {
+        const query = findInvestigationContextsInputSchema.parse(
+          await c.req.json(),
+        );
+        const output = await find({ query, supabase, userId });
+        await audit(
+          supabase,
+          userId,
+          "agent.investigation.context_loaded",
+          null,
+          {
+            operation: "context",
+            selector: query.selector.kind,
+            count: output.cases.length,
+            sessionId,
+          },
+        );
+        return c.json(output);
+      } catch (error) {
+        const failure = classify(error);
+        return c.json(
+          {
+            error: "investigation_context_failed",
+            message: safeMessage(failure),
+          },
+          statusFor(failure),
+        );
+      }
+    })
+    .post("/action", async (c) => {
+      const userId = c.get("userId");
+      const sessionId = c.req.header("X-Eve-Session-Id") ?? "unknown";
+      const supabase = createSupabase();
+      try {
+        const command = investigationActionInputSchema.parse(
+          await c.req.json(),
+        );
+        const output = await act({ command, sessionId, supabase, userId });
+        await audit(
+          supabase,
+          userId,
+          "agent.investigation.action_recorded",
+          command.investigationId,
+          { operation: "action", kind: command.action.kind, sessionId },
+        );
+        if (
+          output.kind === "investigation_started" &&
+          command.action.kind === "investigate_further"
+        ) {
+          await notifyStarted(
+            supabase,
+            userId,
+            sessionId,
+            command.action.progressMessage,
+          ).catch(() => false);
+        }
+        return c.json(output);
+      } catch (error) {
+        const failure = classify(error);
+        return c.json(
+          {
+            error: "investigation_action_failed",
+            message: safeMessage(failure),
+          },
+          statusFor(failure),
+        );
+      }
+    })
     .post("/start", async (c) => {
       const userId = c.get("userId");
       const sessionId = c.req.header("X-Eve-Session-Id") ?? "unknown";
@@ -166,7 +246,7 @@ function safeMessage(failure: Failure) {
     : failure === "not_found"
       ? "Investigation target was not found"
       : failure === "conflict"
-        ? "Investigation is no longer running"
+        ? "Investigation changed or the requested action cannot be applied; reload the case"
         : "Investigation is temporarily unavailable";
 }
 async function audit(

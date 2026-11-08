@@ -9,7 +9,9 @@ const alertSchema = z
   .object({
     chatId: z.number().int().positive(),
     investigationId: z.uuid(),
-    jobId: z.uuid(),
+    deliveryId: z.uuid(),
+    deliveryKind: z.enum(["proactive", "reminder"]),
+    transactionId: z.uuid(),
     message: z.string().trim().min(1).max(4096),
     result: investigationResultSchema,
   })
@@ -41,13 +43,13 @@ export default defineChannel({
         return new Response("Invalid alert", { status: 400 });
       const alert = parsed.data;
       const delivery = await to(telegram, { chatId: alert.chatId }).send(
-        `A completed proactive investigation needs a user alert. Send only this alert as your reply, without calling tools or adding claims: ${alert.message}`,
+        `A completed investigation has a user-authorized alert or reminder to deliver. Send only this alert as your reply, without calling tools or adding claims: ${alert.message}`,
         {
           auth: sentinelTelegramAuth(principal.userId),
           context: [
-            `Proactive investigation ${alert.investigationId} is the case behind this alert. Its persisted findings are ${JSON.stringify(alert.result)}. Use these findings to answer follow-up questions, and distinguish evidence from uncertainty.`,
+            `Investigation ${alert.investigationId} for exact transaction ${alert.transactionId} is the case behind this ${alert.deliveryKind} message. Its persisted findings are ${JSON.stringify(alert.result)}. Use these findings to answer follow-up questions, and distinguish evidence from uncertainty.`,
           ],
-          idempotencyKey: `proactive:${alert.jobId}`,
+          idempotencyKey: `${alert.deliveryKind}:${alert.deliveryId}`,
           turnPolicy: "queue",
         },
       );

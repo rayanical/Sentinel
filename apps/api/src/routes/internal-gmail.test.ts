@@ -149,3 +149,116 @@ describe("internal Gmail routes", () => {
     expect(JSON.stringify(h.logs)).not.toContain("private-connect");
   });
 });
+
+describe("investigation Gmail drafts", () => {
+  const investigationId = "33333333-3333-4333-8333-333333333333";
+  const input = {
+    investigationId,
+    purpose: "bank_dispute",
+    recipient: { kind: "user_provided", email: "disputes@bank.example" },
+    subject: "Unrecognized charge review",
+    body: "I do not recognize this charge. Please help me review it.",
+  };
+  test("checks owned case and audits no recipient or draft content", async () => {
+    process.env.SENTINEL_AGENT_AUTH_SECRET = secret;
+    const logs: unknown[] = [];
+    const caseCalls: unknown[] = [];
+    const calls: unknown[] = [];
+    const app = createInternalGmailRoutes({
+      createSupabase: () =>
+        ({
+          from: () => ({
+            insert: async (row: unknown) => {
+              logs.push(row);
+              return { error: null };
+            },
+          }),
+        }) as never,
+      getCase: async (value) => {
+        caseCalls.push(value);
+        return {} as never;
+      },
+      draft: async (userId, value) => {
+        calls.push({ userId, value });
+        return { provider: "gmail", status: "created", draftId: "draft-id" };
+      },
+    });
+    const response = await app.request("/draft", {
+      method: "POST",
+      headers: {
+        Authorization: await auth("trusted-user"),
+        "Content-Type": "application/json",
+        "X-Eve-Session-Id": "chat-session",
+      },
+      body: JSON.stringify(input),
+    });
+    expect(response.status).toBe(200);
+    expect(caseCalls[0]).toMatchObject({
+      userId: "trusted-user",
+      investigationId,
+    });
+    expect(calls[0]).toMatchObject({ userId: "trusted-user", value: input });
+    expect(JSON.stringify(logs)).not.toMatch(
+      /disputes@|Unrecognized charge review|Please help/,
+    );
+    expect(logs[0]).toMatchObject({
+      metadata: {
+        investigationId,
+        purpose: "bank_dispute",
+        status: "created",
+        sessionId: "chat-session",
+      },
+    });
+  });
+
+  test("does not create a draft for another user's case", async () => {
+    process.env.SENTINEL_AGENT_AUTH_SECRET = secret;
+    const { InvestigationError } = await import("../services/investigations");
+    let called = false;
+    const app = createInternalGmailRoutes({
+      createSupabase: () =>
+        ({ from: () => ({ insert: async () => ({ error: null }) }) }) as never,
+      getCase: async () => {
+        throw new InvestigationError("not_found", "Private case details");
+      },
+      draft: async () => {
+        called = true;
+        return { provider: "gmail", status: "created", draftId: "draft-id" };
+      },
+    });
+    const response = await app.request("/draft", {
+      method: "POST",
+      headers: {
+        Authorization: await auth("other-user"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    });
+    expect(response.status).toBe(404);
+    expect(called).toBe(false);
+    expect(await response.text()).not.toContain("Private case details");
+  });
+
+  test("a timed-out draft save returns an unknown outcome", async () => {
+    process.env.SENTINEL_AGENT_AUTH_SECRET = secret;
+    const app = createInternalGmailRoutes({
+      timeoutMs: 1,
+      createSupabase: () =>
+        ({ from: () => ({ insert: async () => ({ error: null }) }) }) as never,
+      getCase: async () => ({}) as never,
+      draft: async () => new Promise(() => {}),
+    });
+    const response = await app.request("/draft", {
+      method: "POST",
+      headers: {
+        Authorization: await auth("trusted-user"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(input),
+    });
+    expect(await response.json()).toEqual({
+      provider: "gmail",
+      status: "unknown",
+    });
+  });
+});

@@ -146,7 +146,7 @@ describe("Gmail provider boundary", () => {
         client: {
           findActiveConnection: async () => true,
           connect: async () => ({}),
-          search: async (input) => {
+          execute: async (input) => {
             call = input;
             return { messages: [] };
           },
@@ -192,5 +192,161 @@ describe("Gmail provider boundary", () => {
         "gmail-config",
       ),
     ).toBe(false);
+  });
+});
+
+const draftInput = {
+  investigationId: "33333333-3333-4333-8333-333333333333",
+  purpose: "refund_request" as const,
+  recipient: { kind: "user_provided" as const, email: "support@store.example" },
+  subject: "Refund request for the duplicate order",
+  body: "Hello, I would like help reviewing the duplicate charge described in my receipt.",
+};
+
+describe("Gmail draft boundary", () => {
+  test("creates only a draft for the canonical provider user", async () => {
+    const { createGmailDraft } = await import("./gmail");
+    const calls: unknown[] = [];
+    const output = await createGmailDraft("trusted-user", draftInput, {
+      env: { COMPOSIO_API_KEY: "key" },
+      client: {
+        findActiveConnection: async () => true,
+        connect: async () => ({}),
+        execute: async (input) => {
+          calls.push(input);
+          return { successful: true, data: { id: "draft-123" } };
+        },
+      },
+    });
+    expect(output).toEqual({
+      provider: "gmail",
+      status: "created",
+      draftId: "draft-123",
+    });
+    expect(calls).toEqual([
+      {
+        actionSlug: "GMAIL_CREATE_EMAIL_DRAFT",
+        userId: "sentinel:trusted-user",
+        arguments: {
+          recipient_email: "support@store.example",
+          subject: draftInput.subject,
+          body: draftInput.body,
+          is_html: false,
+          user_id: "me",
+        },
+      },
+    ]);
+  });
+
+  test("fetches source evidence and verifies the exact address before draft creation", async () => {
+    const { createGmailDraft } = await import("./gmail");
+    const slugs: string[] = [];
+    const output = await createGmailDraft(
+      "trusted-user",
+      {
+        ...draftInput,
+        recipient: {
+          kind: "gmail_evidence",
+          email: "support@store.example",
+          messageId: "receipt-id",
+        },
+      },
+      {
+        env: { COMPOSIO_API_KEY: "key" },
+        client: {
+          findActiveConnection: async () => true,
+          connect: async () => ({}),
+          execute: async (input) => {
+            slugs.push(input.actionSlug);
+            expect(input.userId).toBe("sentinel:trusted-user");
+            return slugs.length === 1
+              ? {
+                  data: {
+                    id: "receipt-id",
+                    from: "Store support <support@store.example>",
+                    to: ["user@example.com"],
+                    body: "Receipt evidence",
+                  },
+                }
+              : { data: { draft_id: "verified-draft" } };
+          },
+        },
+      },
+    );
+    expect(slugs).toEqual([
+      "GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID",
+      "GMAIL_CREATE_EMAIL_DRAFT",
+    ]);
+    expect(output).toMatchObject({
+      status: "created",
+      draftId: "verified-draft",
+    });
+  });
+
+  test("rejects an invented recipient without calling the draft action", async () => {
+    const { createGmailDraft, GmailDraftRecipientError } = await import(
+      "./gmail"
+    );
+    const slugs: string[] = [];
+    await expect(
+      createGmailDraft(
+        "trusted-user",
+        {
+          ...draftInput,
+          recipient: {
+            kind: "gmail_evidence",
+            email: "invented@store.example",
+            messageId: "receipt-id",
+          },
+        },
+        {
+          env: { COMPOSIO_API_KEY: "key" },
+          client: {
+            findActiveConnection: async () => true,
+            connect: async () => ({}),
+            execute: async (input) => {
+              slugs.push(input.actionSlug);
+              return {
+                data: {
+                  id: "receipt-id",
+                  from: "support@store.example",
+                  to: [],
+                  body: "Receipt",
+                },
+              };
+            },
+          },
+        },
+      ),
+    ).rejects.toBeInstanceOf(GmailDraftRecipientError);
+    expect(slugs).toEqual(["GMAIL_FETCH_MESSAGE_BY_MESSAGE_ID"]);
+  });
+
+  test("reports compose authorization and unknown results without claiming a draft exists", async () => {
+    const { createGmailDraft } = await import("./gmail");
+    const client = {
+      findActiveConnection: async () => true,
+      connect: async () => ({}),
+      execute: async () => {
+        throw Object.assign(new Error("insufficient authentication scopes"), {
+          code: "PERMISSION_DENIED",
+        });
+      },
+    };
+    expect(
+      await createGmailDraft("user", draftInput, {
+        env: { COMPOSIO_API_KEY: "key" },
+        client,
+      }),
+    ).toEqual({ provider: "gmail", status: "authorization_required" });
+    expect(
+      await createGmailDraft("user", draftInput, {
+        env: { COMPOSIO_API_KEY: "key" },
+        client: {
+          ...client,
+          execute: async () => ({ successful: true, data: {} }),
+        },
+      }),
+    ).toEqual({ provider: "gmail", status: "unknown" });
   });
 });

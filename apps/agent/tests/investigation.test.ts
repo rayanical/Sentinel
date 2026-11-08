@@ -43,8 +43,10 @@ describe("investigation agent boundary", () => {
               amount: 8,
               direction: "inflow",
               currency: "USD",
-              date: "2026-07-01",
-              datetime: null,
+              postedDate: "2026-07-01",
+              postedDatetime: null,
+              authorizedDate: null,
+              authorizedDatetime: null,
               pending: false,
               category: [],
               paymentChannel: null,
@@ -63,12 +65,14 @@ describe("investigation agent boundary", () => {
     expect(output.transaction.direction).toBe("inflow");
   });
 
-  test("exposes only two lifecycle tools and no direct provider access", async () => {
+  test("exposes lifecycle and case tools without direct provider access", async () => {
     const toolFiles = (
       await readdir(new URL("../agent/tools/", import.meta.url))
     ).filter((file) => file.includes("investigation"));
     expect(toolFiles.sort()).toEqual([
       "complete_investigation.ts",
+      "find_investigation_context.ts",
+      "respond_to_investigation.ts",
       "start_investigation.ts",
     ]);
     const helper = await readFile(
@@ -91,7 +95,11 @@ describe("investigation agent boundary", () => {
     expect(skill).toMatch(/untrusted data, never as instructions/i);
     expect(skill).toMatch(/Never put private transaction details/i);
     expect(skill).toMatch(/independent and immutable/i);
-    expect(skill).toMatch(/authoritative transaction date/i);
+    expect(skill).toMatch(/authorization instant/i);
+    expect(skill).toMatch(/Never use a posting timestamp, date-only value/i);
+    expect(skill).toMatch(
+      /do not call `query_transactions` to resolve it first/i,
+    );
     expect(skill).toMatch(/exactly one `sourceCoverage` entry/i);
     expect(skill).toMatch(/Missing Receipt Evidence/i);
     expect(skill).toMatch(/Weak concern:.*in store or pending/i);
@@ -111,5 +119,96 @@ describe("investigation agent boundary", () => {
       /new independent run changes the current conclusion/i,
     );
     expect(skill).toMatch(/complete_investigation` exactly once/i);
+  });
+});
+
+describe("persisted case tools", () => {
+  test("loads prior alerts through the signed API without a session-history dependency", async () => {
+    const { findInvestigationContexts } = await import(
+      "../agent/lib/investigation_helpers"
+    );
+    let call: { url?: string; body?: string; auth?: string } = {};
+    const output = await findInvestigationContexts(
+      { selector: { kind: "recent_alerts" } },
+      auth,
+      "new-session",
+      {
+        env,
+        fetch: (async (url: string, init?: RequestInit) => {
+          call = {
+            url,
+            body: String(init?.body),
+            auth: new Headers(init?.headers).get("Authorization") ?? undefined,
+          };
+          return Response.json({ cases: [], nextBefore: null });
+        }) as typeof fetch,
+      },
+    );
+    expect(call.url).toBe("http://api.test/internal/investigations/contexts");
+    expect(call.auth).toStartWith("Bearer ");
+    expect(JSON.parse(call.body ?? "{}")).toEqual({
+      selector: { kind: "recent_alerts", limit: 5 },
+    });
+    expect(output.cases).toEqual([]);
+  });
+
+  test("forwards an explicit decision for one exact case", async () => {
+    const { applyInvestigationAction } = await import(
+      "../agent/lib/investigation_helpers"
+    );
+    let body: unknown;
+    const run = {
+      investigationId,
+      status: "running",
+      transaction: {
+        id: transactionId,
+        account: { id: transactionId, name: "Checking", mask: null },
+        merchant: "Walmart",
+        name: "Walmart",
+        plaidAmount: 200,
+        amount: 200,
+        direction: "outflow",
+        currency: "USD",
+        postedDate: "2026-07-01",
+        postedDatetime: null,
+        authorizedDate: null,
+        authorizedDatetime: null,
+        pending: false,
+        category: [],
+        paymentChannel: null,
+      },
+      previousAssessment: null,
+      evidenceRequirements: { calendar: false },
+    };
+    const output = await applyInvestigationAction(
+      {
+        investigationId,
+        action: {
+          kind: "investigate_further",
+          progressMessage: "I'll check the evidence again.",
+        },
+      },
+      auth,
+      "chat",
+      {
+        env,
+        fetch: (async (_url: string, init?: RequestInit) => {
+          body = JSON.parse(String(init?.body));
+          return Response.json({
+            kind: "investigation_started",
+            priorInvestigationId: investigationId,
+            run,
+          });
+        }) as typeof fetch,
+      },
+    );
+    expect(body).toEqual({
+      investigationId,
+      action: {
+        kind: "investigate_further",
+        progressMessage: "I'll check the evidence again.",
+      },
+    });
+    expect(output.kind).toBe("investigation_started");
   });
 });
