@@ -98,7 +98,8 @@ function harness(initial: Row[] = [caseRow()]) {
     investigations: structuredClone(initial),
     transactions: [structuredClone(transaction)],
     audit_logs: [],
-    proactive_investigation_jobs: [],
+    proactive_investigation_batches: [],
+    proactive_investigation_batch_items: [],
   };
   const filters: Array<[string, string, unknown]> = [];
   let tick = 0;
@@ -250,16 +251,26 @@ describe("persisted investigation workflow", () => {
 
   test("recent alerts exclude suppressed or undelivered proactive cases", async () => {
     const h = harness([{ ...caseRow(), trigger_type: "webhook" }]);
-    h.tables.proactive_investigation_jobs = [
+    const batchId = crypto.randomUUID();
+    h.tables.proactive_investigation_batches = [
       {
-        investigation_id: investigationId,
+        id: batchId,
         user_id: userId,
         delivered_at: "2026-11-06T12:06:00Z",
+        status: "completed",
       },
       {
-        investigation_id: crypto.randomUUID(),
+        id: crypto.randomUUID(),
         user_id: userId,
         delivered_at: null,
+        status: "completed",
+      },
+    ];
+    h.tables.proactive_investigation_batch_items = [
+      { batch_id: batchId, investigation_id: investigationId },
+      {
+        batch_id: h.tables.proactive_investigation_batches[1]?.id,
+        investigation_id: crypto.randomUUID(),
       },
     ];
     const found = await findInvestigationContexts({

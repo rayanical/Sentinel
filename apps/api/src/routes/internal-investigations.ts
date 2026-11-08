@@ -1,7 +1,14 @@
 import {
   completeInvestigationInputSchema,
+  completeProactiveBatchInputSchema,
+  completeProactiveBatchOutputSchema,
   findInvestigationContextsInputSchema,
+  getProactiveBatchStatusInputSchema,
   investigationActionInputSchema,
+  proactiveBatchContextInputSchema,
+  proactiveBatchContextSchema,
+  recordBatchTriageInputSchema,
+  recordBatchTriageOutputSchema,
   startInvestigationInputSchema,
 } from "@sentinel/schemas";
 import { Hono } from "hono";
@@ -16,6 +23,13 @@ import {
   investigationAuditSummary,
   startInvestigation,
 } from "../services/investigations";
+import {
+  completeProactiveBatch,
+  getProactiveBatchContext,
+  getProactiveInvestigationStatus,
+  ProactiveBatchError,
+  recordProactiveBatchTriage,
+} from "../services/proactive-investigations";
 import type { ApiEnv } from "../types";
 
 export function createInternalInvestigationRoutes(
@@ -130,24 +144,26 @@ export function createInternalInvestigationRoutes(
             sessionId,
           },
         );
-        const progressSent = await notifyStarted(
-          supabase,
-          userId,
-          sessionId,
-          input.progressMessage,
-        ).catch(() => false);
-        await audit(
-          supabase,
-          userId,
-          "agent.investigation.progress_sent",
-          output.investigationId,
-          {
-            operation: "progress",
-            investigationId: output.investigationId,
-            sent: progressSent,
+        if (input.progressMessage) {
+          const progressSent = await notifyStarted(
+            supabase,
+            userId,
             sessionId,
-          },
-        ).catch(() => undefined);
+            input.progressMessage,
+          ).catch(() => false);
+          await audit(
+            supabase,
+            userId,
+            "agent.investigation.progress_sent",
+            output.investigationId,
+            {
+              operation: "progress",
+              investigationId: output.investigationId,
+              sent: progressSent,
+              sessionId,
+            },
+          ).catch(() => undefined);
+        }
         return c.json(output);
       } catch (error) {
         const failure = classify(error);
@@ -183,7 +199,12 @@ export function createInternalInvestigationRoutes(
           await c.req.json(),
         );
         investigationId = input.investigationId;
-        const output = await complete({ completion: input, supabase, userId });
+        const output = await complete({
+          completion: input,
+          sessionId,
+          supabase,
+          userId,
+        });
         await audit(
           supabase,
           userId,
@@ -221,11 +242,159 @@ export function createInternalInvestigationRoutes(
           statusFor(failure),
         );
       }
+    })
+    .post("/batch/context", async (c) => {
+      const userId = c.get("userId");
+      const sessionId = c.req.header("X-Eve-Session-Id") ?? "";
+      const supabase = createSupabase();
+      try {
+        const input = proactiveBatchContextInputSchema.parse(
+          await c.req.json(),
+        );
+        const output = proactiveBatchContextSchema.parse(
+          await getProactiveBatchContext({
+            ...input,
+            sessionId,
+            supabase,
+            userId,
+          }),
+        );
+        await audit(
+          supabase,
+          userId,
+          "agent.proactive_batch.context_loaded",
+          input.batchId,
+          {
+            itemCount: output.items.length,
+            operation: "batch_context",
+            sessionId,
+          },
+        );
+        return c.json(output);
+      } catch (error) {
+        const failure = classify(error);
+        return c.json(
+          {
+            error: "proactive_batch_context_failed",
+            message: safeMessage(failure),
+          },
+          statusFor(failure),
+        );
+      }
+    })
+    .post("/batch/triage", async (c) => {
+      const userId = c.get("userId");
+      const sessionId = c.req.header("X-Eve-Session-Id") ?? "";
+      const supabase = createSupabase();
+      try {
+        const triage = recordBatchTriageInputSchema.parse(await c.req.json());
+        const output = recordBatchTriageOutputSchema.parse(
+          await recordProactiveBatchTriage({
+            triage,
+            sessionId,
+            supabase,
+            userId,
+          }),
+        );
+        await audit(
+          supabase,
+          userId,
+          "agent.proactive_batch.item_triaged",
+          triage.batchId,
+          {
+            operation: "batch_triage",
+            transactionId: triage.transactionId,
+            sessionId,
+          },
+        );
+        return c.json(output);
+      } catch (error) {
+        const failure = classify(error);
+        return c.json(
+          {
+            error: "proactive_batch_triage_failed",
+            message: safeMessage(failure),
+          },
+          statusFor(failure),
+        );
+      }
+    })
+    .post("/batch/complete", async (c) => {
+      const userId = c.get("userId");
+      const sessionId = c.req.header("X-Eve-Session-Id") ?? "";
+      const supabase = createSupabase();
+      try {
+        const completion = completeProactiveBatchInputSchema.parse(
+          await c.req.json(),
+        );
+        const output = completeProactiveBatchOutputSchema.parse(
+          await completeProactiveBatch({
+            completion,
+            sessionId,
+            supabase,
+            userId,
+          }),
+        );
+        await audit(
+          supabase,
+          userId,
+          "agent.proactive_batch.decision_recorded",
+          output.batchId,
+          {
+            decision: output.decision.kind,
+            operation: "batch_complete",
+            sessionId,
+          },
+        );
+        return c.json(output);
+      } catch (error) {
+        const failure = classify(error);
+        return c.json(
+          {
+            error: "proactive_batch_completion_failed",
+            message: safeMessage(failure),
+          },
+          statusFor(failure),
+        );
+      }
+    })
+    .post("/batch/status", async (c) => {
+      const userId = c.get("userId");
+      const supabase = createSupabase();
+      try {
+        getProactiveBatchStatusInputSchema.parse(await c.req.json());
+        const output = await getProactiveInvestigationStatus({
+          supabase,
+          userId,
+        });
+        await audit(
+          supabase,
+          userId,
+          "agent.proactive_batch.status_loaded",
+          null,
+          {
+            batchCount: output.batches.length,
+            operation: "batch_status",
+          },
+        );
+        return c.json(output);
+      } catch (error) {
+        const failure = classify(error);
+        return c.json(
+          {
+            error: "proactive_batch_status_failed",
+            message: safeMessage(failure),
+          },
+          statusFor(failure),
+        );
+      }
     });
 }
 
 type Failure = "invalid" | "not_found" | "conflict" | "failed";
 function classify(error: unknown): Failure {
+  if (error instanceof ProactiveBatchError)
+    return error.kind === "database" ? "failed" : error.kind;
   if (error instanceof InvestigationError)
     return error.kind === "database" ? "failed" : error.kind;
   if (error instanceof Error && error.name === "ZodError") return "invalid";

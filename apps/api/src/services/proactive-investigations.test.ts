@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  buildProactiveAgentRequest,
+  buildProactiveBatchAgentRequest,
   isPrivateTelegramRecipient,
   isProactiveEligible,
   proactiveDedupeKey,
@@ -47,18 +47,15 @@ describe("proactive transaction eligibility", () => {
 });
 
 describe("proactive execution boundary", () => {
-  test("starts a fresh trusted Eve session for the exact transaction", () => {
-    const request = buildProactiveAgentRequest({
-      transaction_id: "transaction-123",
+  test("starts one trusted Eve session for the exact sync batch", () => {
+    const request = buildProactiveBatchAgentRequest({
+      id: "batch-123",
       user_id: "trusted-user",
     });
-    expect(request.userId).toBe("trusted-user");
-    expect(request.messageText).toContain("transaction-123");
-    expect(request.messageText).toContain("Call start_investigation directly");
-    expect(request.messageText).toContain(
-      "do not call query_transactions to resolve it first",
-    );
-    expect(request).not.toHaveProperty("eveSessionState");
+    expect(request).toContain("batch-123");
+    expect(request).toContain("one coordinated investigation workflow");
+    expect(request).toContain("complete_proactive_batch");
+    expect(request).toContain("Native Eve subagents are available");
   });
 
   test("accepts only a user-owned private Telegram recipient", () => {

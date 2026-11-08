@@ -60,8 +60,138 @@ export async function startInvestigation(input: {
   transactionId: string;
   userId: string;
   followUpOf?: string;
+  batchId?: string;
 }) {
-  const normalizedTransaction = await loadTransaction(input);
+  if (input.batchId && input.followUpOf)
+    throw new InvestigationError(
+      "conflict",
+      "A batch investigation cannot also reopen a prior case",
+    );
+
+  let normalizedTransaction: InvestigationTransaction;
+  let batchItem:
+    | {
+        batchId: string;
+        fingerprint: string;
+        changeType: "added" | "meaningfully_modified";
+        status: string;
+        investigationId: string | null;
+      }
+    | undefined;
+  if (input.batchId) {
+    const { data: batch, error: batchError } = await input.supabase
+      .from("proactive_investigation_batches")
+      .select("id, eve_session_state, status")
+      .eq("id", input.batchId)
+      .eq("user_id", input.userId)
+      .eq("status", "running")
+      .maybeSingle();
+    if (batchError)
+      throw new InvestigationError("database", "Batch lookup failed");
+    if (
+      !batch ||
+      sessionIdFromState(batch.eve_session_state) !== input.sessionId
+    )
+      throw new InvestigationError(
+        "not_found",
+        "Investigation batch not found",
+      );
+
+    const { data: member, error: memberError } = await input.supabase
+      .from("proactive_investigation_batch_items")
+      .select(
+        "batch_id, transaction_id, transaction_snapshot, fingerprint, change_type, status, investigation_id",
+      )
+      .eq("batch_id", input.batchId)
+      .eq("transaction_id", input.transactionId)
+      .maybeSingle();
+    if (memberError)
+      throw new InvestigationError("database", "Batch item lookup failed");
+    if (!member?.transaction_snapshot || !member.fingerprint)
+      throw new InvestigationError("not_found", "Batch transaction not found");
+    try {
+      normalizedTransaction = investigationTransactionSchema.parse(
+        member.transaction_snapshot,
+      );
+    } catch {
+      throw new InvestigationError(
+        "database",
+        "Batch transaction snapshot is invalid",
+      );
+    }
+    if (normalizedTransaction.id !== input.transactionId)
+      throw new InvestigationError(
+        "conflict",
+        "Batch transaction snapshot does not match its member",
+      );
+    batchItem = {
+      batchId: input.batchId,
+      fingerprint: member.fingerprint,
+      changeType: member.change_type as "added" | "meaningfully_modified",
+      status: member.status,
+      investigationId: member.investigation_id,
+    };
+  } else {
+    normalizedTransaction = await loadTransaction(input);
+  }
+
+  if (batchItem?.investigationId) {
+    const existing = await loadBatchInvestigation(
+      { ...input, batchId: input.batchId as string },
+      batchItem.investigationId,
+    );
+    if (existing)
+      return startOutputForExisting(normalizedTransaction, existing);
+  }
+  if (batchItem && batchItem.status !== "queued")
+    throw new InvestigationError(
+      "conflict",
+      "Batch item is already being handled",
+    );
+
+  if (input.batchId) {
+    const { data: previousCase, error: previousCaseError } =
+      await input.supabase
+        .from("investigations")
+        .select(
+          "id, status, result, assessment, confidence, summary, eve_session_id",
+        )
+        .eq("user_id", input.userId)
+        .eq("transaction_id", input.transactionId)
+        .contains("metadata", { batch: { id: input.batchId } })
+        .maybeSingle();
+    if (previousCaseError)
+      throw new InvestigationError("database", "Batch case lookup failed");
+    if (previousCase) {
+      if (
+        previousCase.status === "running" &&
+        previousCase.eve_session_id !== input.sessionId
+      ) {
+        const { error: rebindError } = await input.supabase
+          .from("investigations")
+          .update({ eve_session_id: input.sessionId })
+          .eq("id", previousCase.id)
+          .eq("user_id", input.userId)
+          .eq("status", "running");
+        if (rebindError)
+          throw new InvestigationError(
+            "database",
+            "Batch case could not be resumed",
+          );
+      }
+      await input.supabase
+        .from("proactive_investigation_batch_items")
+        .update({
+          investigation_id: previousCase.id,
+          status: isCompletedInvestigationStatus(previousCase.status)
+            ? "completed"
+            : "investigating",
+        })
+        .eq("batch_id", input.batchId)
+        .eq("transaction_id", input.transactionId);
+      return startOutputForExisting(normalizedTransaction, previousCase);
+    }
+  }
   if (input.followUpOf) {
     const { data: prior, error } = await input.supabase
       .from("investigations")
@@ -123,11 +253,20 @@ export async function startInvestigation(input: {
     .insert({
       user_id: input.userId,
       transaction_id: input.transactionId,
-      trigger_type: "manual",
+      trigger_type: input.batchId ? "webhook" : "manual",
       status: "running",
       eve_session_id: input.sessionId,
       metadata: toJson({
         evidenceRequirements,
+        ...(batchItem
+          ? {
+              batch: {
+                id: batchItem.batchId,
+                fingerprint: batchItem.fingerprint,
+                changeType: batchItem.changeType,
+              },
+            }
+          : {}),
         case: {
           transactionSnapshot: normalizedTransaction,
           actions: [],
@@ -144,36 +283,227 @@ export async function startInvestigation(input: {
       "Investigation could not be started",
     );
 
+  if (batchItem) {
+    const { error: linkError } = await input.supabase
+      .from("proactive_investigation_batch_items")
+      .update({
+        investigation_id: investigation.id,
+        finding: null,
+        status: "investigating",
+      })
+      .eq("batch_id", batchItem.batchId)
+      .eq("transaction_id", input.transactionId);
+    if (linkError)
+      throw new InvestigationError(
+        "database",
+        "Batch case could not be linked",
+      );
+  }
+
   return startInvestigationOutputSchema.parse({
     investigationId: investigation.id,
     status: "running",
     transaction: normalizedTransaction,
+    result: null,
     previousAssessment,
+    evidenceRequirements,
+  });
+}
+
+export async function getInvestigationTransactionSnapshot(input: {
+  supabase: Supabase;
+  userId: string;
+  transactionId: string;
+  includeRemoved?: boolean;
+}) {
+  return loadTransaction(input);
+}
+
+export async function getInvestigationTransactionSnapshots(input: {
+  supabase: Supabase;
+  userId: string;
+  transactionIds: string[];
+  includeRemoved?: boolean;
+}) {
+  if (input.transactionIds.length === 0) return [];
+  let query = input.supabase
+    .from("transactions")
+    .select(transactionSelect)
+    .eq("user_id", input.userId)
+    .in("id", input.transactionIds);
+  if (!input.includeRemoved) query = query.is("removed_at", null);
+  const { data, error } = await query;
+  if (error)
+    throw new InvestigationError("database", "Transaction lookup failed");
+  try {
+    return data.map(normalizeTransactionRow);
+  } catch {
+    throw new InvestigationError(
+      "database",
+      "Transaction normalization failed",
+    );
+  }
+}
+
+function sessionIdFromState(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const sessionId = Reflect.get(value, "sessionId");
+  return typeof sessionId === "string" ? sessionId : null;
+}
+
+function isCompletedInvestigationStatus(status: string) {
+  return status === "completed" || status === "needs_user";
+}
+
+async function loadBatchInvestigation(
+  input: {
+    batchId: string;
+    supabase: Supabase;
+    userId: string;
+    sessionId: string;
+    transactionId: string;
+  },
+  investigationId: string,
+) {
+  const { data, error } = await input.supabase
+    .from("investigations")
+    .select(
+      "id, transaction_id, status, result, assessment, confidence, summary, eve_session_id, metadata",
+    )
+    .eq("id", investigationId)
+    .eq("user_id", input.userId)
+    .eq("transaction_id", input.transactionId)
+    .maybeSingle();
+  if (error)
+    throw new InvestigationError("database", "Batch case lookup failed");
+  if (!data) throw new InvestigationError("not_found", "Batch case not found");
+  const metadata = investigationMetadataSchema.parse(data.metadata ?? {});
+  if (metadata.batch?.id !== input.batchId)
+    throw new InvestigationError("not_found", "Batch case not found");
+  if (data.status !== "running" && !isCompletedInvestigationStatus(data.status))
+    throw new InvestigationError("conflict", "Batch case is no longer active");
+  if (data.status === "running" && data.eve_session_id !== input.sessionId) {
+    const { error: rebindError } = await input.supabase
+      .from("investigations")
+      .update({ eve_session_id: input.sessionId })
+      .eq("id", data.id)
+      .eq("user_id", input.userId)
+      .eq("status", "running");
+    if (rebindError)
+      throw new InvestigationError(
+        "database",
+        "Batch case could not be resumed",
+      );
+  }
+  const { error: memberError } = await input.supabase
+    .from("proactive_investigation_batch_items")
+    .update({
+      finding: null,
+      status: isCompletedInvestigationStatus(data.status)
+        ? "completed"
+        : "investigating",
+    })
+    .eq("batch_id", input.batchId)
+    .eq("transaction_id", input.transactionId)
+    .eq("investigation_id", data.id);
+  if (memberError)
+    throw new InvestigationError("database", "Batch item could not be resumed");
+  return data;
+}
+
+function startOutputForExisting(
+  transaction: InvestigationTransaction,
+  existing: {
+    id: string;
+    status: string;
+    result?: unknown;
+    assessment?: string | null;
+    confidence?: string | null;
+    summary?: string | null;
+  },
+) {
+  if (
+    existing.status !== "running" &&
+    !isCompletedInvestigationStatus(existing.status)
+  )
+    throw new InvestigationError("conflict", "Batch case is no longer active");
+  const result = existing.result
+    ? investigationResultSchema.parse(existing.result)
+    : null;
+  const evidenceRequirements = {
+    calendar:
+      transaction.paymentChannel === "in store" &&
+      transaction.authorizedDatetime !== null &&
+      Boolean(
+        transaction.location?.city ||
+          transaction.location?.region ||
+          transaction.location?.country,
+      ),
+  };
+  return startInvestigationOutputSchema.parse({
+    investigationId: existing.id,
+    status: result ? "completed" : "running",
+    transaction,
+    result,
+    previousAssessment: null,
     evidenceRequirements,
   });
 }
 
 export async function completeInvestigation(input: {
   completion: CompleteInvestigationInput;
+  sessionId?: string;
   supabase: Supabase;
   userId: string;
 }) {
   const { data: running, error: lookupError } = await input.supabase
     .from("investigations")
-    .select("id, metadata, created_at, eve_session_id")
+    .select("id, metadata, created_at, eve_session_id, status, result")
     .eq("id", input.completion.investigationId)
     .eq("user_id", input.userId)
-    .eq("status", "running")
     .maybeSingle();
   if (lookupError)
     throw new InvestigationError("database", "Investigation lookup failed");
   if (!running)
+    throw new InvestigationError("not_found", "Investigation not found");
+
+  if (input.sessionId && running.eve_session_id !== input.sessionId)
+    throw new InvestigationError("not_found", "Investigation not found");
+
+  const metadata = investigationMetadataSchema.parse(running.metadata ?? {});
+  if (running.status !== "running") {
+    if (metadata.batch && running.result) {
+      const result = investigationResultSchema.parse(running.result);
+      await completeBatchCaseItem({
+        investigationId: running.id,
+        metadata,
+        sessionId: input.sessionId,
+        supabase: input.supabase,
+        userId: input.userId,
+      });
+      const status =
+        result.assessment === "needs_user_confirmation"
+          ? "needs_user"
+          : "completed";
+      return completeInvestigationOutputSchema.parse({
+        investigationId: running.id,
+        status,
+        result,
+      });
+    }
     throw new InvestigationError(
       "conflict",
       "Investigation is no longer running",
     );
+  }
 
-  const metadata = investigationMetadataSchema.parse(running.metadata ?? {});
+  if (metadata.batch)
+    await assertBatchSession({
+      batchId: metadata.batch.id,
+      sessionId: input.sessionId,
+      supabase: input.supabase,
+      userId: input.userId,
+    });
   if (metadata?.evidenceRequirements?.calendar) {
     const calendarCoverage = input.completion.result.sourceCoverage.find(
       (item) => item.source === "calendar",
@@ -250,11 +580,68 @@ export async function completeInvestigation(input: {
         : "Investigation not found",
     );
   }
+  await completeBatchCaseItem({
+    investigationId: data.id,
+    metadata,
+    sessionId: input.sessionId,
+    supabase: input.supabase,
+    userId: input.userId,
+  });
   return completeInvestigationOutputSchema.parse({
     investigationId: data.id,
     status,
     result: input.completion.result,
   });
+}
+
+async function assertBatchSession(input: {
+  batchId: string;
+  sessionId: string | undefined;
+  supabase: Supabase;
+  userId: string;
+}) {
+  if (!input.sessionId)
+    throw new InvestigationError("not_found", "Investigation batch not found");
+  const { data, error } = await input.supabase
+    .from("proactive_investigation_batches")
+    .select("id, eve_session_state")
+    .eq("id", input.batchId)
+    .eq("user_id", input.userId)
+    .maybeSingle();
+  if (error) throw new InvestigationError("database", "Batch lookup failed");
+  if (!data || sessionIdFromState(data.eve_session_state) !== input.sessionId)
+    throw new InvestigationError("not_found", "Investigation batch not found");
+}
+
+async function completeBatchCaseItem(input: {
+  investigationId: string;
+  metadata: ReturnType<typeof investigationMetadataSchema.parse>;
+  sessionId: string | undefined;
+  supabase: Supabase;
+  userId: string;
+}) {
+  const batch = input.metadata.batch;
+  if (!batch) return;
+  await assertBatchSession({
+    batchId: batch.id,
+    sessionId: input.sessionId,
+    supabase: input.supabase,
+    userId: input.userId,
+  });
+  const { data, error } = await input.supabase
+    .from("proactive_investigation_batch_items")
+    .update({ finding: null, status: "completed" })
+    .eq("batch_id", batch.id)
+    .eq("investigation_id", input.investigationId)
+    .select("batch_id")
+    .maybeSingle();
+  if (error)
+    throw new InvestigationError(
+      "database",
+      "Batch finding could not be saved",
+    );
+  if (!data)
+    throw new InvestigationError("conflict", "Batch item is no longer active");
 }
 
 export function investigationAuditSummary(result: InvestigationResult) {
@@ -309,36 +696,40 @@ async function loadTransaction(input: {
     throw new InvestigationError("database", "Transaction lookup failed");
   if (!data) throw new InvestigationError("not_found", "Transaction not found");
   try {
-    const row = transactionRowSchema.parse(data);
-    const account = Array.isArray(row.plaid_accounts)
-      ? row.plaid_accounts[0]
-      : row.plaid_accounts;
-    if (!account) throw new Error("Missing account");
-    const plaidAmount = Number(row.amount);
-    return investigationTransactionSchema.parse({
-      id: row.id,
-      account,
-      merchant: row.merchant_name,
-      name: row.name,
-      plaidAmount,
-      amount: Math.abs(plaidAmount),
-      direction: plaidAmount < 0 ? "inflow" : "outflow",
-      currency: row.iso_currency_code ?? row.unofficial_currency_code,
-      postedDate: row.date,
-      postedDatetime: row.datetime ?? null,
-      authorizedDate: row.authorized_date ?? null,
-      authorizedDatetime: row.authorized_datetime ?? null,
-      pending: row.pending,
-      category: safeCategories(row.category),
-      paymentChannel: row.payment_channel,
-      location: safeLocation(row.location),
-    });
+    return normalizeTransactionRow(data);
   } catch {
     throw new InvestigationError(
       "database",
       "Transaction normalization failed",
     );
   }
+}
+
+function normalizeTransactionRow(value: unknown): InvestigationTransaction {
+  const row = transactionRowSchema.parse(value);
+  const account = Array.isArray(row.plaid_accounts)
+    ? row.plaid_accounts[0]
+    : row.plaid_accounts;
+  if (!account) throw new Error("Missing account");
+  const plaidAmount = Number(row.amount);
+  return investigationTransactionSchema.parse({
+    id: row.id,
+    account,
+    merchant: row.merchant_name,
+    name: row.name,
+    plaidAmount,
+    amount: Math.abs(plaidAmount),
+    direction: plaidAmount < 0 ? "inflow" : "outflow",
+    currency: row.iso_currency_code ?? row.unofficial_currency_code,
+    postedDate: row.date,
+    postedDatetime: row.datetime ?? null,
+    authorizedDate: row.authorized_date ?? null,
+    authorizedDatetime: row.authorized_datetime ?? null,
+    pending: row.pending,
+    category: safeCategories(row.category),
+    paymentChannel: row.payment_channel,
+    location: safeLocation(row.location),
+  });
 }
 
 const caseSelect =
@@ -390,6 +781,7 @@ async function contextFromRow(
     result: row.result,
     actions: state?.actions ?? [],
     reminder: state?.reminder ?? null,
+    batchId: metadata.batch?.id ?? null,
   });
 }
 
@@ -433,20 +825,36 @@ export async function findInvestigationContexts(input: {
   const { selector } = findInvestigationContextsInputSchema.parse(input.query);
   const delivered = new Map<string, string>();
   if (selector.kind === "recent_alerts") {
-    let jobs = input.supabase
-      .from("proactive_investigation_jobs")
-      .select("investigation_id, delivered_at")
+    let batches = input.supabase
+      .from("proactive_investigation_batches")
+      .select("id, delivered_at")
       .eq("user_id", input.userId)
-      .not("delivered_at", "is", null)
-      .not("investigation_id", "is", null);
-    if (selector.before) jobs = jobs.lt("delivered_at", selector.before);
-    const { data, error } = await jobs
+      .not("delivered_at", "is", null);
+    if (selector.before) batches = batches.lt("delivered_at", selector.before);
+    const { data: batchRows, error } = await batches
       .order("delivered_at", { ascending: false })
       .limit(selector.limit);
     if (error) throw new InvestigationError("database", "Alert lookup failed");
-    for (const job of data ?? [])
-      if (job.investigation_id && job.delivered_at)
-        delivered.set(job.investigation_id, job.delivered_at);
+    const batchIds = (batchRows ?? []).map((batch) => batch.id);
+    if (batchIds.length > 0) {
+      const { data: members, error: memberError } = await input.supabase
+        .from("proactive_investigation_batch_items")
+        .select("batch_id, investigation_id")
+        .in("batch_id", batchIds)
+        .not("investigation_id", "is", null);
+      if (memberError)
+        throw new InvestigationError("database", "Alert lookup failed");
+      const deliveredAtByBatch = new Map(
+        (batchRows ?? [])
+          .filter((batch) => batch.delivered_at)
+          .map((batch) => [batch.id, batch.delivered_at as string]),
+      );
+      for (const member of members ?? []) {
+        const deliveredAt = deliveredAtByBatch.get(member.batch_id);
+        if (member.investigation_id && deliveredAt)
+          delivered.set(member.investigation_id, deliveredAt);
+      }
+    }
     if (delivered.size === 0)
       return findInvestigationContextsOutputSchema.parse({
         cases: [],

@@ -1,11 +1,14 @@
 import { verifyAgentToken } from "@sentinel/core";
-import { investigationResultSchema } from "@sentinel/schemas";
+import {
+  investigationResultSchema,
+  proactiveBatchTelegramAlertSchema,
+} from "@sentinel/schemas";
 import { defineChannel, POST } from "eve/channels";
 import { z } from "zod";
 import { sentinelTelegramAuth } from "../lib/telegram_auth";
 import telegram from "./telegram";
 
-const alertSchema = z
+const singleAlertSchema = z
   .object({
     chatId: z.number().int().positive(),
     investigationId: z.uuid(),
@@ -16,6 +19,10 @@ const alertSchema = z
     result: investigationResultSchema,
   })
   .strict();
+const alertSchema = z.discriminatedUnion("deliveryKind", [
+  singleAlertSchema,
+  proactiveBatchTelegramAlertSchema,
+]);
 
 export default defineChannel({
   routes: [
@@ -42,19 +49,36 @@ export default defineChannel({
       if (!parsed.success)
         return new Response("Invalid alert", { status: 400 });
       const alert = parsed.data;
+      const context =
+        alert.deliveryKind === "proactive_batch"
+          ? [
+              `This is the one consolidated notification for proactive batch ${alert.batchId}. The user may follow up naturally in this Telegram conversation. Match their question to the relevant transaction and investigation below. Use exact persisted findings, distinguish facts from uncertainty, and use find_investigation_context when deeper history or actions are needed. ${alert.cases
+                .map(
+                  (item) =>
+                    `Investigation ${item.investigationId} for exact transaction ${item.transactionId}: transaction snapshot ${JSON.stringify(item.transaction)}; persisted finding ${JSON.stringify(item.result)}.`,
+                )
+                .join(" ")}`,
+            ]
+          : [
+              `Investigation ${alert.investigationId} for exact transaction ${alert.transactionId} is the case behind this ${alert.deliveryKind} message. Its persisted findings are ${JSON.stringify(alert.result)}. Use these findings to answer follow-up questions, and distinguish evidence from uncertainty.`,
+            ];
       const delivery = await to(telegram, { chatId: alert.chatId }).send(
-        `A completed investigation has a user-authorized alert or reminder to deliver. Send only this alert as your reply, without calling tools or adding claims: ${alert.message}`,
+        alert.deliveryKind === "proactive_batch"
+          ? `A completed proactive batch has a single consolidated alert to deliver. Send only this alert as your reply, without calling tools or adding claims: ${alert.message}`
+          : `A completed investigation has a user-authorized alert or reminder to deliver. Send only this alert as your reply, without calling tools or adding claims: ${alert.message}`,
         {
           auth: sentinelTelegramAuth(principal.userId),
-          context: [
-            `Investigation ${alert.investigationId} for exact transaction ${alert.transactionId} is the case behind this ${alert.deliveryKind} message. Its persisted findings are ${JSON.stringify(alert.result)}. Use these findings to answer follow-up questions, and distinguish evidence from uncertainty.`,
-          ],
+          context,
           idempotencyKey: `${alert.deliveryKind}:${alert.deliveryId}`,
           turnPolicy: "queue",
         },
       );
       const result = await delivery.result();
-      if (result.status !== "completed" || !result.reply?.trim()) {
+      const alreadyAccepted = result.outcome === "ignored";
+      if (
+        !alreadyAccepted &&
+        (result.status !== "completed" || !result.reply?.trim())
+      ) {
         return new Response("Alert failed", { status: 502 });
       }
       return Response.json({ ok: true });

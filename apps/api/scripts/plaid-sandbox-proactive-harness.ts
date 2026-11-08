@@ -69,26 +69,35 @@ while (Date.now() < deadline) {
   transactionId = transaction?.id ?? transactionId;
 
   if (transactionId) {
-    const { data: job, error } = await supabase
-      .from("proactive_investigation_jobs")
-      .select(
-        "id, status, attempts, failure_code, investigation_id, delivered_at",
-      )
+    const { data: batchItem, error } = await supabase
+      .from("proactive_investigation_batch_items")
+      .select("batch_id, status, investigation_id")
       .eq("transaction_id", transactionId)
       .maybeSingle();
     if (error) throw error;
+    const { data: batch, error: batchError } = batchItem
+      ? await supabase
+          .from("proactive_investigation_batches")
+          .select(
+            "id, status, attempts, failure_code, delivered_at, delivery_status",
+          )
+          .eq("id", batchItem.batch_id)
+          .maybeSingle()
+      : { data: null, error: null };
+    if (batchError) throw batchError;
     console.log(
       JSON.stringify({
-        attempts: job?.attempts ?? 0,
-        delivered: Boolean(job?.delivered_at),
-        failureCode: job?.failure_code ?? null,
-        jobId: job?.id ?? null,
+        attempts: batch?.attempts ?? 0,
+        delivered: Boolean(batch?.delivered_at),
+        failureCode: batch?.failure_code ?? null,
+        batchId: batch?.id ?? null,
+        itemStatus: batchItem?.status ?? null,
         marker,
-        stage: job?.status ?? "transaction_synced",
+        stage: batch?.status ?? "transaction_synced",
       }),
     );
-    if (job?.status === "completed") process.exit(0);
-    if (job?.status === "failed" && job.attempts >= 3) process.exit(1);
+    if (batch?.status === "completed") process.exit(0);
+    if (batch?.status === "failed" && batch.attempts >= 3) process.exit(1);
   } else {
     console.log(JSON.stringify({ marker, stage: "waiting_for_webhook_sync" }));
   }

@@ -341,25 +341,26 @@ export type Database = {
           },
         ];
       };
-      proactive_investigation_jobs: {
+      proactive_investigation_batches: {
         Row: {
           attempts: number;
           available_at: string;
           completed_at: string | null;
           created_at: string;
-          dedupe_key: string;
+          cursor_start_key: string;
           delivered_at: string | null;
           delivery_status: string;
           failure_code: string | null;
           id: string;
-          investigation_id: string | null;
+          notification_decision: Json | null;
+          eve_session_state: Json | null;
           lease_expires_at: string | null;
           lease_token: string | null;
           plaid_item_id: string;
           result_message: string | null;
+          sync_key: string;
           started_at: string | null;
           status: string;
-          transaction_id: string;
           updated_at: string;
           user_id: string;
         };
@@ -368,24 +369,59 @@ export type Database = {
           available_at?: string;
           completed_at?: string | null;
           created_at?: string;
-          dedupe_key: string;
+          cursor_start_key: string;
           delivered_at?: string | null;
           delivery_status?: string;
           failure_code?: string | null;
           id?: string;
-          investigation_id?: string | null;
+          notification_decision?: Json | null;
+          eve_session_state?: Json | null;
           lease_expires_at?: string | null;
           lease_token?: string | null;
           plaid_item_id: string;
           result_message?: string | null;
+          sync_key: string;
           started_at?: string | null;
           status?: string;
-          transaction_id: string;
           updated_at?: string;
           user_id: string;
         };
         Update: Partial<
-          Database["public"]["Tables"]["proactive_investigation_jobs"]["Insert"]
+          Database["public"]["Tables"]["proactive_investigation_batches"]["Insert"]
+        >;
+        Relationships: [];
+      };
+      proactive_investigation_batch_items: {
+        Row: {
+          batch_id: string;
+          change_type: string;
+          created_at: string;
+          finding: Json | null;
+          fingerprint: string | null;
+          investigation_id: string | null;
+          lineage_key: string | null;
+          plaid_transaction_id: string;
+          status: string;
+          transaction_id: string | null;
+          transaction_snapshot: Json | null;
+          updated_at: string;
+        };
+        Insert: {
+          batch_id: string;
+          change_type: string;
+          created_at?: string;
+          finding?: Json | null;
+          fingerprint?: string | null;
+          investigation_id?: string | null;
+          lineage_key?: string | null;
+          plaid_transaction_id: string;
+          status?: string;
+          transaction_id?: string | null;
+          transaction_snapshot?: Json | null;
+          updated_at?: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["proactive_investigation_batch_items"]["Insert"]
         >;
         Relationships: [];
       };
@@ -893,13 +929,13 @@ export type Database = {
           user_id: string;
         }[];
       };
-      claim_proactive_investigation_job: {
+      claim_proactive_investigation_batch: {
         Args: {
-          p_job_id: string;
+          p_batch_id: string;
           p_lease_expires_at: string;
           p_lease_token: string;
         };
-        Returns: Database["public"]["Tables"]["proactive_investigation_jobs"]["Row"][];
+        Returns: Database["public"]["Tables"]["proactive_investigation_batches"]["Row"][];
       };
       query_transactions_private: {
         Args: {

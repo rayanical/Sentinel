@@ -118,15 +118,20 @@ export const investigationTransactionSchema = z
 export const startInvestigationInputSchema = z
   .object({
     transactionId: z.uuid(),
-    progressMessage: boundedText(160),
+    progressMessage: boundedText(160).optional(),
     followUpOf: z.uuid().optional(),
+    batchId: z.uuid().optional(),
+  })
+  .refine((input) => input.batchId || input.progressMessage, {
+    message: "A batch ID or progress message is required",
   })
   .strict();
 export const startInvestigationOutputSchema = z
   .object({
     investigationId: z.uuid(),
-    status: z.literal("running"),
+    status: z.enum(["running", "completed"]),
     transaction: investigationTransactionSchema,
+    result: investigationResultSchema.nullable(),
     previousAssessment: z
       .object({
         investigationId: z.uuid(),
@@ -201,6 +206,13 @@ export const investigationCaseStateSchema = z
 export const investigationMetadataSchema = z
   .object({
     evidenceRequirements: z.object({ calendar: z.boolean() }).optional(),
+    batch: z
+      .object({
+        id: z.uuid(),
+        fingerprint: z.string().min(1).max(128),
+        changeType: z.enum(["added", "meaningfully_modified"]),
+      })
+      .optional(),
     case: investigationCaseStateSchema.optional(),
   })
   .passthrough();
@@ -218,6 +230,7 @@ export const investigationContextSchema = z
     result: investigationResultSchema,
     actions: z.array(investigationActionRecordSchema).max(50),
     reminder: investigationReminderSchema.nullable(),
+    batchId: z.uuid().nullable(),
   })
   .strict();
 
@@ -255,6 +268,173 @@ export const findInvestigationContextsOutputSchema = z
   .object({
     cases: z.array(investigationContextSchema).max(10),
     nextBefore: z.iso.datetime({ offset: true }).nullable(),
+  })
+  .strict();
+
+export const proactiveBatchDecisionSchema = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("suppress"),
+      rationale: boundedText(1_000),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("notify"),
+      message: boundedText(3_500),
+      investigationIds: z.array(z.uuid()).min(1).max(25),
+      rationale: boundedText(1_000),
+    })
+    .strict(),
+]);
+
+export const MAX_PROACTIVE_BATCH_ITEMS = 1_000;
+
+export const proactiveBatchTriageFindingSchema = z
+  .object({
+    assessment: z.enum(["likely_explained", "insufficient_evidence"]),
+    confidence: investigationConfidenceSchema,
+    evidence: z
+      .array(
+        z
+          .object({
+            source: z.enum(investigationSources),
+            signal: z.enum(["reassuring", "concerning", "inconclusive"]),
+            strength: z.enum(["weak", "moderate", "strong"]),
+            fact: boundedText(500),
+            rationale: boundedText(500),
+            sourceReference: boundedText(240).optional(),
+          })
+          .strict(),
+      )
+      .max(8),
+    missingEvidence: z.array(boundedText(400)).max(8),
+    summary: boundedText(750),
+  })
+  .strict();
+
+export const proactiveBatchItemContextSchema = z
+  .object({
+    transactionId: z.uuid(),
+    changeType: z.enum(["added", "meaningfully_modified", "legacy"]),
+    status: z.enum([
+      "queued",
+      "investigating",
+      "triaged",
+      "completed",
+      "legacy",
+    ]),
+    transaction: investigationTransactionSchema,
+    investigationId: z.uuid().nullable(),
+    finding: z
+      .union([proactiveBatchTriageFindingSchema, investigationResultSchema])
+      .nullable(),
+  })
+  .strict();
+
+export const proactiveBatchContextSchema = z
+  .object({
+    batchId: z.uuid(),
+    items: z
+      .array(proactiveBatchItemContextSchema)
+      .max(MAX_PROACTIVE_BATCH_ITEMS),
+  })
+  .strict();
+
+export const proactiveBatchContextInputSchema = z
+  .object({ batchId: z.uuid() })
+  .strict();
+
+export const getProactiveBatchStatusInputSchema = z.object({}).strict();
+
+export const recordBatchTriageInputSchema = z
+  .object({
+    batchId: z.uuid(),
+    transactionId: z.uuid(),
+    finding: proactiveBatchTriageFindingSchema,
+  })
+  .strict();
+export const recordBatchTriageOutputSchema = z
+  .object({ recorded: z.literal(true) })
+  .strict();
+
+export const completeProactiveBatchInputSchema = z
+  .object({
+    batchId: z.uuid(),
+    decision: proactiveBatchDecisionSchema,
+  })
+  .strict();
+export const completeProactiveBatchOutputSchema = z
+  .object({
+    batchId: z.uuid(),
+    decision: proactiveBatchDecisionSchema,
+  })
+  .strict();
+
+export const proactiveBatchStatusItemSchema = z
+  .object({
+    transactionId: z.uuid(),
+    merchant: z.string().nullable(),
+    name: z.string(),
+    amount: z.number().nonnegative(),
+    currency: z.string().nullable(),
+    status: z.enum([
+      "staging",
+      "queued",
+      "investigating",
+      "triaged",
+      "completed",
+      "legacy",
+    ]),
+    assessment: investigationAssessmentSchema.nullable(),
+    summary: z.string().max(1_500).nullable(),
+  })
+  .strict();
+
+export const proactiveBatchStatusSchema = z
+  .object({
+    batchId: z.uuid(),
+    createdAt: z.iso.datetime({ offset: true }),
+    status: z.enum([
+      "staging",
+      "queued",
+      "running",
+      "failed",
+      "awaiting_delivery",
+      "completed",
+      "superseded",
+    ]),
+    deliveryStatus: z.enum(["pending", "delivered", "suppressed"]),
+    totalItems: z.number().int().nonnegative(),
+    completedItems: z.number().int().nonnegative(),
+    findings: z.array(proactiveBatchStatusItemSchema).max(10),
+  })
+  .strict();
+
+export const getProactiveBatchStatusOutputSchema = z
+  .object({ batches: z.array(proactiveBatchStatusSchema).max(5) })
+  .strict();
+
+export const proactiveBatchTelegramAlertSchema = z
+  .object({
+    chatId: z.number().int().positive(),
+    batchId: z.uuid(),
+    deliveryId: z.uuid(),
+    deliveryKind: z.literal("proactive_batch"),
+    message: boundedText(3_500),
+    cases: z
+      .array(
+        z
+          .object({
+            investigationId: z.uuid(),
+            transactionId: z.uuid(),
+            transaction: investigationTransactionSchema,
+            result: investigationResultSchema,
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(25),
   })
   .strict();
 
@@ -328,6 +508,26 @@ export type InvestigationCaseState = z.infer<
 export type InvestigationActionInput = z.infer<
   typeof investigationActionInputSchema
 >;
+export type ProactiveBatchDecision = z.infer<
+  typeof proactiveBatchDecisionSchema
+>;
+export type ProactiveBatchItemContext = z.infer<
+  typeof proactiveBatchItemContextSchema
+>;
+export type ProactiveBatchContext = z.infer<typeof proactiveBatchContextSchema>;
+export type RecordBatchTriageInput = z.infer<
+  typeof recordBatchTriageInputSchema
+>;
+export type ProactiveBatchTriageFinding = z.infer<
+  typeof proactiveBatchTriageFindingSchema
+>;
+export type ProactiveBatchContextInput = z.infer<
+  typeof proactiveBatchContextInputSchema
+>;
+export type CompleteProactiveBatchInput = z.infer<
+  typeof completeProactiveBatchInputSchema
+>;
+export type ProactiveBatchStatus = z.infer<typeof proactiveBatchStatusSchema>;
 export type FindInvestigationContextsInput = z.input<
   typeof findInvestigationContextsInputSchema
 >;

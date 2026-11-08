@@ -1,9 +1,13 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Json, TablesInsert, TablesUpdate } from "@sentinel/db";
 import type { PlaidApi } from "plaid";
 import { createPlaidClient } from "../lib/plaid";
 import { createSupabaseServiceClient } from "../lib/supabase";
-import { enqueueProactiveInvestigations } from "./proactive-investigations";
+import {
+  finalizeProactiveInvestigationBatch,
+  proactiveDedupeKey,
+  stageProactiveInvestigationBatch,
+} from "./proactive-investigations";
 import { reconcilePlaidTransactions } from "./wallet-reconciliation";
 
 const SYNC_LOCK_SECONDS = 300;
@@ -56,7 +60,7 @@ export type PlaidSyncResult = {
   modified: number;
   removed: number;
   requestIds: string[];
-  proactiveJobs: number;
+  proactiveBatches: number;
 };
 
 type PlaidSyncPage = {
@@ -79,7 +83,8 @@ export class PlaidSyncBusyError extends Error {
 export async function syncPlaidItem(
   itemId: string,
   dependencies: {
-    enqueueProactive?: typeof enqueueProactiveInvestigations;
+    enqueueProactiveBatch?: typeof stageProactiveInvestigationBatch;
+    finalizeProactiveBatch?: typeof finalizeProactiveInvestigationBatch;
     incrementalWebhook?: boolean;
     plaid?: Pick<PlaidApi, "transactionsSync">;
     supabase?: SupabaseServiceClient;
@@ -96,43 +101,85 @@ export async function syncPlaidItem(
 
   try {
     const hadCursor = item.sync_cursor !== null;
-    const addedTransactionIds = new Set<string>();
+    const createProactiveBatch = shouldEnqueueProactiveSync(
+      hadCursor,
+      dependencies.incrementalWebhook,
+    );
+    const pages: PlaidSyncPage[] = [];
     const accessToken = await getAccessToken(supabase, item.id);
     const reconciliation = await reconcilePlaidTransactionPages({
       accessToken,
       initialCursor: item.sync_cursor ?? undefined,
       persistPage: async (page) => {
-        await persistSyncPage(supabase, {
-          accounts: page.accounts,
-          added: page.added,
-          itemId: item.id,
-          modified: page.modified,
-          removed: page.removed,
-          userId: item.user_id,
-        });
-        for (const transaction of page.added) {
-          addedTransactionIds.add(transaction.transaction_id);
+        if (createProactiveBatch) {
+          pages.push(page);
+        } else {
+          await persistSyncPage(supabase, {
+            accounts: page.accounts,
+            added: page.added,
+            itemId: item.id,
+            modified: page.modified,
+            removed: page.removed,
+            userId: item.user_id,
+          });
         }
         await renewSyncLease(supabase, item.id, lockToken);
+      },
+      onPaginationRestart: () => {
+        pages.length = 0;
       },
       plaid,
     });
 
-    // Persist the idempotent outbox before advancing the cursor. A failed
-    // enqueue leaves the old cursor available for a lossless webhook retry.
-    const proactiveJobs = shouldEnqueueProactiveSync(
-      hadCursor,
-      dependencies.incrementalWebhook,
-    )
-      ? await (dependencies.enqueueProactive ?? enqueueProactiveInvestigations)(
-          {
-            plaidItemId: item.id,
-            supabase,
-            transactionIds: [...addedTransactionIds],
-            userId: item.user_id,
-          },
-        )
-      : 0;
+    const changedTransactions = createProactiveBatch
+      ? await collectMeaningfullyChangedOutflows(supabase, {
+          itemId: item.id,
+          pages,
+          userId: item.user_id,
+        })
+      : [];
+
+    let batchId: string | null = null;
+    if (createProactiveBatch) {
+      const batch = await (
+        dependencies.enqueueProactiveBatch ?? stageProactiveInvestigationBatch
+      )({
+        plaidItemId: item.id,
+        previousCursor: item.sync_cursor,
+        nextCursor: reconciliation.nextCursor,
+        transactions: changedTransactions,
+        userId: item.user_id,
+        supabase,
+      });
+      batchId = batch?.batchId ?? null;
+    }
+
+    // Proactive batches are staged from a complete pagination pass so a Plaid
+    // restart cannot leave an alert based on a partial delta.
+    for (const page of pages) {
+      await persistSyncPage(supabase, {
+        accounts: page.accounts,
+        added: page.added,
+        itemId: item.id,
+        modified: page.modified,
+        removed: page.removed,
+        userId: item.user_id,
+      });
+      await renewSyncLease(supabase, item.id, lockToken);
+    }
+
+    if (batchId) {
+      await (
+        dependencies.finalizeProactiveBatch ??
+        finalizeProactiveInvestigationBatch
+      )({
+        batchId,
+        plaidItemId: item.id,
+        supabase,
+        userId: item.user_id,
+      });
+    }
+
     await completeSyncLease(supabase, {
       cursor: reconciliation.nextCursor,
       itemId: item.id,
@@ -151,7 +198,7 @@ export async function syncPlaidItem(
       ...reconciliation.totals,
       itemId: item.id,
       requestIds: reconciliation.requestIds,
-      proactiveJobs,
+      proactiveBatches: batchId ? 1 : 0,
     };
   } catch (error) {
     await recordSyncFailure(supabase, item, error);
@@ -171,6 +218,7 @@ export function shouldEnqueueProactiveSync(
 export async function reconcilePlaidTransactionPages(input: {
   accessToken: string;
   initialCursor?: string;
+  onPaginationRestart?: () => void;
   persistPage: (page: PlaidSyncPage) => Promise<void>;
   plaid: Pick<PlaidApi, "transactionsSync">;
 }) {
@@ -213,12 +261,163 @@ export async function reconcilePlaidTransactionPages(input: {
         paginationRestarts < MAX_PAGINATION_RESTARTS
       ) {
         paginationRestarts += 1;
+        input.onPaginationRestart?.();
         continue;
       }
 
       throw error;
     }
   }
+}
+
+type PlaidTransactionChange = {
+  changeType: "added" | "meaningfully_modified";
+  fingerprint: string;
+  lineageKey: string;
+  plaidTransactionId: string;
+};
+
+export function proactiveTransactionFingerprint(input: {
+  amount: number | string;
+  authorized_date?: string | null;
+  authorized_datetime?: string | null;
+  category?: unknown;
+  date: string;
+  datetime?: string | null;
+  iso_currency_code?: string | null;
+  unofficial_currency_code?: string | null;
+  merchant_name?: string | null;
+  metadata?: unknown;
+  name: string;
+  payment_channel?: string | null;
+  pending?: boolean | null;
+  personal_finance_category?: unknown;
+  location?: unknown;
+  transaction_code?: string | null;
+  website?: string | null;
+}) {
+  const metadata = objectRecord(input.metadata);
+  const location = objectRecord(input.location);
+  const hashInput = [
+    Number(input.amount).toString(),
+    input.iso_currency_code ?? input.unofficial_currency_code ?? null,
+    normalizedText(input.merchant_name),
+    normalizedText(input.name),
+    input.date,
+    input.datetime ?? null,
+    input.authorized_date ?? null,
+    input.authorized_datetime ?? null,
+    Boolean(input.pending),
+    stringArray(input.category).map(normalizedText).sort(),
+    input.payment_channel ?? null,
+    [location.city, location.region ?? location.state, location.country]
+      .map((value) => normalizedText(typeof value === "string" ? value : null))
+      .filter((value) => value !== null),
+    stableValue(input.personal_finance_category),
+    input.transaction_code ?? metadata.transactionCode ?? null,
+    input.website ?? metadata.website ?? null,
+  ];
+  return createHash("sha256").update(JSON.stringify(hashInput)).digest("hex");
+}
+
+async function collectMeaningfullyChangedOutflows(
+  supabase: SupabaseServiceClient,
+  input: { itemId: string; pages: PlaidSyncPage[]; userId: string },
+): Promise<PlaidTransactionChange[]> {
+  const finalEvents = new Map<
+    string,
+    {
+      transaction: PlaidTransaction;
+      changeType: "added" | "meaningfully_modified";
+    }
+  >();
+  for (const page of input.pages) {
+    for (const transaction of page.added) {
+      finalEvents.set(transaction.transaction_id, {
+        transaction,
+        changeType: "added",
+      });
+    }
+    for (const transaction of page.modified) {
+      const previous = finalEvents.get(transaction.transaction_id);
+      finalEvents.set(transaction.transaction_id, {
+        transaction,
+        changeType:
+          previous?.changeType === "added" ? "added" : "meaningfully_modified",
+      });
+    }
+    for (const removed of page.removed)
+      finalEvents.delete(removed.transaction_id);
+  }
+
+  const events = [...finalEvents.values()].filter(
+    ({ transaction }) => transaction.amount > 0,
+  );
+  if (events.length === 0) return [];
+  const ids = events.map(({ transaction }) => transaction.transaction_id);
+  const { data: before, error } = await supabase
+    .from("transactions")
+    .select(
+      "plaid_transaction_id, amount, merchant_name, name, iso_currency_code, unofficial_currency_code, date, datetime, authorized_date, authorized_datetime, pending, category, payment_channel, location, personal_finance_category, metadata, removed_at",
+    )
+    .eq("user_id", input.userId)
+    .eq("plaid_item_id", input.itemId)
+    .in("plaid_transaction_id", ids);
+  if (error) throw error;
+  const beforeById = new Map(
+    before.map((row) => [row.plaid_transaction_id, row]),
+  );
+
+  const changes: PlaidTransactionChange[] = [];
+  for (const { transaction, changeType } of events) {
+    const current = proactiveTransactionFingerprint(transaction);
+    const old = beforeById.get(transaction.transaction_id);
+    if (
+      changeType === "meaningfully_modified" &&
+      old &&
+      old.removed_at === null &&
+      proactiveTransactionFingerprint(old) === current
+    )
+      continue;
+
+    changes.push({
+      changeType,
+      fingerprint: current,
+      lineageKey: proactiveDedupeKey({
+        metadata: { pendingTransactionId: transaction.pending_transaction_id },
+        plaid_transaction_id: transaction.transaction_id,
+      }),
+      plaidTransactionId: transaction.transaction_id,
+    });
+  }
+  return changes;
+}
+
+function objectRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function normalizedText(value: string | null | undefined) {
+  return value?.trim().replace(/\s+/g, " ").toLowerCase() ?? null;
+}
+
+function stringArray(value: unknown) {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string")
+    : [];
+}
+
+function stableValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([left], [right]) => left.localeCompare(right))
+        .map(([key, item]) => [key, stableValue(item)]),
+    );
+  return value ?? null;
 }
 
 export function getPlaidErrorCode(error: unknown) {

@@ -93,6 +93,7 @@ function harness(options?: { startError?: Error; completeError?: Error }) {
           category: [],
           paymentChannel: null,
         },
+        result: null,
         previousAssessment: null,
         evidenceRequirements: { calendar: false },
       } as const;
@@ -187,6 +188,7 @@ describe("internal investigation routes", () => {
           category: [],
           paymentChannel: null,
         },
+        result: null,
         previousAssessment: null,
         evidenceRequirements: { calendar: false },
       }),

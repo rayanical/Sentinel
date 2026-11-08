@@ -19,14 +19,14 @@ type AgentTurnInput = AgentRespondRequest & {
   userId: string;
 };
 
-let eveExecutionTail = Promise.resolve();
-
 export interface EveClient {
   session(state?: EveSessionState): Promise<{
     readonly state: EveSessionState;
-    send(input: { message: string; signal: AbortSignal }): Promise<{
-      result(): Promise<EveTurnResult>;
-    }>;
+    send(input: {
+      message: string;
+      signal: AbortSignal;
+      turnPolicy: "queue";
+    }): Promise<{ result(): Promise<EveTurnResult> }>;
   }>;
 }
 
@@ -59,6 +59,7 @@ async function createEveClient(userId: string): Promise<EveClient> {
         async send(input) {
           const delivery = await session.send(input.message, {
             signal: input.signal,
+            turnPolicy: input.turnPolicy,
           });
           return {
             async result() {
@@ -78,7 +79,9 @@ async function createEveClient(userId: string): Promise<EveClient> {
 }
 
 export async function respondToFreshAgentSession(input: {
+  eveSessionState?: EveSessionState;
   messageText: string;
+  onSessionState?: (state: EveSessionState) => Promise<void>;
   userId: string;
 }) {
   return respondToAgentMessage(input);
@@ -88,13 +91,6 @@ export async function respondToAgentMessage(
   input: AgentTurnInput,
   client?: EveClient,
 ): Promise<AgentRespondResponse> {
-  const previousExecution = eveExecutionTail;
-  let releaseExecution: () => void = () => undefined;
-  eveExecutionTail = new Promise<void>((resolve) => {
-    releaseExecution = resolve;
-  });
-
-  await previousExecution;
   try {
     const eveClient = client ?? (await createEveClient(input.userId));
     const session = await eveClient.session(input.eveSessionState);
@@ -102,6 +98,7 @@ export async function respondToAgentMessage(
     const response = await session.send({
       message: input.messageText,
       signal: new AbortController().signal,
+      turnPolicy: "queue",
     });
     const result = await response.result();
     const reply = result.message?.trim();
@@ -124,7 +121,5 @@ export async function respondToAgentMessage(
     throw new Error("Eve could not generate a Telegram response", {
       cause: error,
     });
-  } finally {
-    releaseExecution();
   }
 }
