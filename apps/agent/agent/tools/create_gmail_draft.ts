@@ -7,7 +7,7 @@ import {
 
 export default defineTool({
   description:
-    "After an explicit user request, save a plain-text refund-request or bank-dispute draft in the user's Gmail for review. Load the exact investigation first and ground the text in its evidence and user statements. Use only an email address explicitly supplied by the user or verified in a selected Gmail message; never guess a recipient. The server verifies Gmail evidence. This creates a draft only and cannot send. If status is unknown, tell the user to check Gmail Drafts before retrying; do not automatically retry.",
+    "Save a plain-text refund-request or bank-dispute draft in the user's Gmail for review when the user asks Sentinel to help resolve the case. Load the exact investigation and ground the text in its evidence and user statements. A recipient may be supplied by the user, verified in a selected Gmail message, or passed as a research_evidence token from official support research for the same case and purpose. Never pass a web-researched address as user_provided. This creates a draft only and cannot send. If status is unknown, tell the user to check Gmail Drafts before retrying; do not automatically retry.",
   inputSchema: createGmailDraftInputSchema,
   outputSchema: createGmailDraftOutputSchema,
   execute(input, ctx) {

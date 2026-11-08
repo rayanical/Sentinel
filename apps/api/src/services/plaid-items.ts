@@ -31,6 +31,7 @@ export async function exchangePlaidPublicToken(input: {
     "accountsGet" | "itemPublicTokenExchange" | "transactionsSync"
   >;
   publicToken: string;
+  sync?: typeof syncPlaidItem;
   supabase?: SupabaseServiceClient;
   userId: string;
 }) {
@@ -48,11 +49,11 @@ export async function exchangePlaidPublicToken(input: {
     access_token: accessToken,
   });
   const item = await upsertPlaidItem(supabase, {
-    institutionId:
-      input.institution?.id ??
-      accountsResponse.data.item.institution_id ??
+    institutionId: accountsResponse.data.item.institution_id ?? null,
+    institutionName:
+      accountsResponse.data.item.institution_name ??
+      input.institution?.name ??
       null,
-    institutionName: input.institution?.name ?? null,
     plaidItemExternalId: externalItemId,
     userId: input.userId,
   });
@@ -82,7 +83,10 @@ export async function exchangePlaidPublicToken(input: {
   let initialSync: PlaidSyncResult | null = null;
 
   try {
-    initialSync = await syncPlaidItem(item.id, { plaid, supabase });
+    initialSync = await (input.sync ?? syncPlaidItem)(item.id, {
+      plaid,
+      supabase,
+    });
   } catch (error) {
     await writeAuditLog(supabase, {
       action: "plaid.item.initial_sync_deferred",

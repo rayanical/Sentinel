@@ -44,10 +44,26 @@ export const searchGmailOutputSchema = z.object({
 export type SearchGmailInput = z.input<typeof searchGmailInputSchema>;
 export type GmailMessage = z.infer<typeof gmailMessageSchema>;
 
-export const createGmailDraftInputSchema = z
-  .object({
-    investigationId: z.uuid(),
-    purpose: z.enum(["refund_request", "bank_dispute"]),
+const userOrGmailRecipientSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("user_provided"), email: z.email() }).strict(),
+  z
+    .object({
+      kind: z.literal("gmail_evidence"),
+      messageId: z.string().trim().min(1).max(200),
+      email: z.email(),
+    })
+    .strict(),
+]);
+
+const draftInputBaseSchema = z.object({
+  investigationId: z.uuid(),
+  purpose: z.enum(["refund_request", "bank_dispute"]),
+  subject: z.string().trim().min(1).max(200),
+  body: z.string().trim().min(1).max(12_000),
+});
+
+export const createGmailDraftInputSchema = draftInputBaseSchema
+  .extend({
     recipient: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("user_provided"), email: z.email() }).strict(),
       z
@@ -57,10 +73,18 @@ export const createGmailDraftInputSchema = z
           email: z.email(),
         })
         .strict(),
+      z
+        .object({
+          kind: z.literal("research_evidence"),
+          evidenceToken: z.string().trim().min(1).max(4_096),
+        })
+        .strict(),
     ]),
-    subject: z.string().trim().min(1).max(200),
-    body: z.string().trim().min(1).max(12_000),
   })
+  .strict();
+
+export const resolvedGmailDraftInputSchema = draftInputBaseSchema
+  .extend({ recipient: userOrGmailRecipientSchema })
   .strict();
 export const createGmailDraftOutputSchema = z.discriminatedUnion("status", [
   z
@@ -83,3 +107,6 @@ export const createGmailDraftOutputSchema = z.discriminatedUnion("status", [
     .strict(),
 ]);
 export type CreateGmailDraftInput = z.infer<typeof createGmailDraftInputSchema>;
+export type ResolvedGmailDraftInput = z.infer<
+  typeof resolvedGmailDraftInputSchema
+>;

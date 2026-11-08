@@ -11,6 +11,8 @@ export const investigationResearchObjectiveSchema = z.enum([
   "merchant_presence",
   "billing_conventions",
   "receipt_behavior",
+  "institution_dispute_support",
+  "merchant_refund_support",
 ]);
 
 export const publicResearchInputSchema = z.discriminatedUnion("mode", [
@@ -45,9 +47,24 @@ export const publicResearchOutputSchema = z.object({
         snippet: z.string().max(1_200),
         score: z.number().min(0).max(1),
         publishedDate: z.string().optional(),
+        sourceStatus: z.enum(["official", "unverified"]).optional(),
       }),
     )
     .max(5),
+  supportEmailCandidates: z
+    .array(
+      z
+        .object({
+          email: z.email(),
+          excerpt: z.string().max(300),
+          sourceTitle: z.string().max(200),
+          sourceUrl: publicUrlSchema,
+          evidenceToken: z.string().min(1).max(4_096),
+        })
+        .strict(),
+    )
+    .max(10)
+    .optional(),
 });
 
 export type PublicResearchInput = z.infer<typeof publicResearchInputSchema>;

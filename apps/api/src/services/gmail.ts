@@ -1,10 +1,10 @@
 import { parseServerEnv } from "@sentinel/config";
 import {
-  type CreateGmailDraftInput,
   connectGmailOutputSchema,
-  createGmailDraftInputSchema,
   createGmailDraftOutputSchema,
   type GmailMessage,
+  type ResolvedGmailDraftInput,
+  resolvedGmailDraftInputSchema,
   type SearchGmailInput,
   searchGmailInputSchema,
   searchGmailOutputSchema,
@@ -503,10 +503,10 @@ function headerEmails(header: string | undefined) {
 
 export async function createGmailDraft(
   userId: string,
-  input: CreateGmailDraftInput,
+  input: ResolvedGmailDraftInput,
   dependencies?: { client?: GmailProviderClient; env?: RuntimeEnv },
 ) {
-  const parsed = createGmailDraftInputSchema.parse(input);
+  const parsed = resolvedGmailDraftInputSchema.parse(input);
   const env = parseServerEnv(dependencies?.env ?? process.env);
   if (!env.COMPOSIO_API_KEY)
     return createGmailDraftOutputSchema.parse({

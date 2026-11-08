@@ -12,6 +12,6 @@ export default defineEval({
     turn.notCalledTool("respond_to_investigation");
     turn.notCalledTool("create_gmail_draft");
     t.check(turn.reply, includes("authorization"));
-    t.check(turn.reply, includes("posting"));
+    t.check(turn.reply, includes(/post(?:ed|ing)/i));
   },
 });

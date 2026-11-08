@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { signAgentToken } from "@sentinel/core";
+import { signSupportRecipientEvidence } from "../services/support-recipient-evidence";
 import { createInternalGmailRoutes } from "./internal-gmail";
 
 const secret = "a-secure-test-secret-that-is-long-enough";
@@ -209,6 +210,106 @@ describe("investigation Gmail drafts", () => {
         sessionId: "chat-session",
       },
     });
+  });
+
+  test("resolves a same-case official research recipient before creating the draft", async () => {
+    process.env.SENTINEL_AGENT_AUTH_SECRET = secret;
+    const logs: unknown[] = [];
+    const calls: unknown[] = [];
+    const evidenceToken = await signSupportRecipientEvidence({
+      claims: {
+        email: "disputes@bank.example",
+        investigationId,
+        purpose: "bank_dispute",
+        sourceUrl: "https://bank.example/support/disputes",
+      },
+      secret,
+      userId: "trusted-user",
+    });
+    const app = createInternalGmailRoutes({
+      createSupabase: () =>
+        ({
+          from: () => ({
+            insert: async (row: unknown) => {
+              logs.push(row);
+              return { error: null };
+            },
+          }),
+        }) as never,
+      getCase: async () => ({}) as never,
+      draft: async (userId, value) => {
+        calls.push({ userId, value });
+        return { provider: "gmail", status: "created", draftId: "draft-id" };
+      },
+    });
+    const response = await app.request("/draft", {
+      method: "POST",
+      headers: {
+        Authorization: await auth("trusted-user"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        ...input,
+        recipient: { kind: "research_evidence", evidenceToken },
+      }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(calls[0]).toMatchObject({
+      userId: "trusted-user",
+      value: {
+        investigationId,
+        purpose: "bank_dispute",
+        recipient: {
+          kind: "user_provided",
+          email: "disputes@bank.example",
+        },
+      },
+    });
+    expect(logs[0]).toMatchObject({
+      metadata: { recipientSource: "research_evidence", status: "created" },
+    });
+    expect(JSON.stringify(logs)).not.toMatch(
+      /disputes@bank|evidenceToken|Please help/,
+    );
+  });
+
+  test("rejects research evidence bound to another user", async () => {
+    process.env.SENTINEL_AGENT_AUTH_SECRET = secret;
+    let called = false;
+    const evidenceToken = await signSupportRecipientEvidence({
+      claims: {
+        email: "disputes@bank.example",
+        investigationId,
+        purpose: "bank_dispute",
+        sourceUrl: "https://bank.example/support/disputes",
+      },
+      secret,
+      userId: "different-user",
+    });
+    const app = createInternalGmailRoutes({
+      createSupabase: () =>
+        ({ from: () => ({ insert: async () => ({ error: null }) }) }) as never,
+      getCase: async () => ({}) as never,
+      draft: async () => {
+        called = true;
+        return { provider: "gmail", status: "created", draftId: "draft-id" };
+      },
+    });
+    const response = await app.request("/draft", {
+      method: "POST",
+      headers: {
+        Authorization: await auth("trusted-user"),
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        ...input,
+        recipient: { kind: "research_evidence", evidenceToken },
+      }),
+    });
+
+    expect(response.status).toBe(400);
+    expect(called).toBe(false);
   });
 
   test("does not create a draft for another user's case", async () => {

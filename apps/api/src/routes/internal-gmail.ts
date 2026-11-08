@@ -1,6 +1,9 @@
+import { parseServerEnv } from "@sentinel/config";
 import {
+  type CreateGmailDraftInput,
   connectGmailInputSchema,
   createGmailDraftInputSchema,
+  resolvedGmailDraftInputSchema,
   searchGmailInputSchema,
 } from "@sentinel/schemas";
 import { Hono } from "hono";
@@ -17,6 +20,7 @@ import {
   getOwnedInvestigationContext,
   InvestigationError,
 } from "../services/investigations";
+import { verifySupportRecipientEvidence } from "../services/support-recipient-evidence";
 import type { ApiEnv } from "../types";
 
 interface GmailRouteDependencies {
@@ -68,8 +72,13 @@ export function createInternalGmailRoutes(
           userId,
           investigationId: input.investigationId,
         });
+        const resolvedInput = await resolveDraftRecipient({
+          input,
+          userId,
+          secret: parseServerEnv(process.env).SENTINEL_AGENT_AUTH_SECRET,
+        });
         const result = await withTimeout(
-          () => draft(userId, input),
+          () => draft(userId, resolvedInput),
           dependencies.timeoutMs ?? 25_000,
         );
         await audit(supabase, userId, "agent.tool.gmail_draft.completed", {
@@ -196,6 +205,32 @@ export function createInternalGmailRoutes(
         );
       }
     });
+}
+
+async function resolveDraftRecipient(input: {
+  input: CreateGmailDraftInput;
+  userId: string;
+  secret: string | undefined;
+}) {
+  if (input.input.recipient.kind !== "research_evidence")
+    return resolvedGmailDraftInputSchema.parse(input.input);
+  if (!input.secret)
+    throw new GmailDraftRecipientError("Recipient evidence is unavailable");
+  const evidence = await verifySupportRecipientEvidence({
+    expected: {
+      investigationId: input.input.investigationId,
+      purpose: input.input.purpose,
+      userId: input.userId,
+    },
+    secret: input.secret,
+    token: input.input.recipient.evidenceToken,
+  });
+  if (!evidence)
+    throw new GmailDraftRecipientError("Recipient evidence is invalid");
+  return resolvedGmailDraftInputSchema.parse({
+    ...input.input,
+    recipient: { kind: "user_provided", email: evidence.email },
+  });
 }
 
 function withTimeout<T>(operation: () => Promise<T>, timeoutMs: number) {

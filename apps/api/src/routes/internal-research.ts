@@ -1,5 +1,6 @@
 import { publicResearchInputSchema } from "@sentinel/schemas";
 import { Hono } from "hono";
+import type { PlaidApi } from "plaid";
 import { notifyAgentProgress } from "../lib/agent-progress";
 import { createSupabaseServiceClient } from "../lib/supabase";
 import { agentAuthMiddleware } from "../middleware/agent-auth";
@@ -13,6 +14,7 @@ import type { ApiEnv } from "../types";
 interface ResearchRouteDependencies {
   createSupabase?: typeof createSupabaseServiceClient;
   prepare?: typeof preparePublicResearch;
+  plaid?: Pick<PlaidApi, "institutionsGetById" | "itemGet">;
   search?: typeof searchPublicResearch;
   notifyProgress?: typeof notifyAgentProgress;
 }
@@ -58,6 +60,7 @@ export function createInternalResearchRoutes(
           sessionId,
           supabase,
           userId,
+          ...(dependencies.plaid ? { plaid: dependencies.plaid } : {}),
         });
         const progressSent =
           request.mode === "general"
@@ -93,7 +96,7 @@ export function createInternalResearchRoutes(
               failure === "privacy_boundary"
                 ? "Use investigation research for private financial context"
                 : failure === "not_found"
-                  ? "Privacy-safe public merchant context is unavailable"
+                  ? "Privacy-safe public provider context is unavailable"
                   : invalid
                     ? "Public research query is invalid"
                     : "Public research is temporarily unavailable",

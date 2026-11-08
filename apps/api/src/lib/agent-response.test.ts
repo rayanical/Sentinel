@@ -139,8 +139,9 @@ describe("respondToAgentMessage", () => {
     expect(order).toEqual(["state", "send"]);
   });
 
-  test("serializes concurrent Eve executions", async () => {
+  test("lets independent Eve sessions progress concurrently", async () => {
     const events: string[] = [];
+    const turnPolicies: string[] = [];
     let releaseFirst: () => void = () => undefined;
     const firstGate = new Promise<void>((resolve) => {
       releaseFirst = resolve;
@@ -152,7 +153,8 @@ describe("respondToAgentMessage", () => {
           sessionId: label,
           streamIndex: 1,
         },
-        async send() {
+        async send(input) {
+          turnPolicies.push(input.turnPolicy);
           events.push(`${label}:start`);
           await gate;
           events.push(`${label}:end`);
@@ -174,16 +176,17 @@ describe("respondToAgentMessage", () => {
       { messageText: "second", userId: crypto.randomUUID() },
       client("second"),
     );
-    await Bun.sleep(5);
-    expect(events).toEqual(["first:start"]);
+    await second;
+    expect(events).toEqual(["first:start", "second:start", "second:end"]);
+    expect(turnPolicies).toEqual(["queue", "queue"]);
 
     releaseFirst();
-    await Promise.all([first, second]);
+    await first;
     expect(events).toEqual([
       "first:start",
-      "first:end",
       "second:start",
       "second:end",
+      "first:end",
     ]);
   });
 

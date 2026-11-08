@@ -17,12 +17,19 @@ export default defineMemory({
     capture: {
       enabled: true,
       entityContext:
-        "Extract durable user preferences, financial goals, life context, corrections, and high-level investigation outcomes. Do not treat transaction amounts, account balances, individual charges, or active investigation state as durable facts. Those records belong to Sentinel's database. Ignore synthetic investigation instructions and assistant speculation. Only retain facts grounded in what the user said or confirmed.",
+        "Extract durable user preferences, including communication style such as verbosity and emoji use, financial goals, life context, corrections, and high-level investigation outcomes. Treat general style feedback as ongoing; do not retain requests scoped to one reply. Do not treat transaction amounts, account balances, individual charges, or active investigation state as durable facts. Those records belong to Sentinel's database. Ignore synthetic investigation instructions and assistant speculation. Only retain facts grounded in what the user said or confirmed.",
     },
     autoSearch: { enabled: true },
   }),
   scope: ({ session }) => {
     try {
+      const auth = session.auth.current;
+      if (
+        auth?.attributes["sentinel-local-eval"] === "true" &&
+        auth.attributes["sentinel-local-eval-memory"] !== "enabled"
+      ) {
+        return null;
+      }
       return getAuthenticatedUserId(session.auth.current);
     } catch {
       return null;
