@@ -16,7 +16,7 @@ export function sentinelTelegramAuth(userId: string): SessionAuthContext {
   };
 }
 
-function serviceClient() {
+export function serviceClient() {
   const runtimeEnv =
     (globalThis as { process?: { env: Record<string, string | undefined> } })
       .process?.env ?? {};
@@ -205,7 +205,7 @@ export async function resolveTelegramMessage(
       });
       if (auditError) throw auditError;
       await send(
-        "You're linked. Ask me for your latest transactions when you're ready.",
+        "All set! Just text me whenever you need a hand with your money.",
       );
       return null;
     }

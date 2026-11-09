@@ -186,6 +186,35 @@ const exactMoneySchema = z.string().regex(/^-?\d+(?:\.\d+)?$/);
 const displayMoneySchema = z.string().regex(/^-?\d+\.\d{2}$/);
 
 export const transactionQueryResultSchema = z.object({
+  walletFilter: z
+    .object({
+      included: z.boolean(),
+      unsupportedFilters: z.array(
+        z.enum(["accountIds", "categories", "paymentChannels", "pending"]),
+      ),
+    })
+    .optional(),
+  coverage: z
+    .object({
+      status: z.enum([
+        "loading",
+        "outside_requested_history",
+        "unknown",
+        "within_requested_window_unverified",
+        "no_accounts",
+      ]),
+      items: z.array(
+        z.object({
+          institution: z.string().nullable(),
+          requestedFrom: z.iso.date().nullable(),
+          historicalReady: z.boolean().nullable(),
+          initialReady: z.boolean().nullable(),
+          lastSyncedAt: z.string().nullable(),
+          connectionStatus: z.string(),
+        }),
+      ),
+    })
+    .optional(),
   summary: z.object({
     humanLabel: z.string(),
     dateRange: z.object({ from: z.iso.date(), to: z.iso.date() }).optional(),
@@ -195,11 +224,25 @@ export const transactionQueryResultSchema = z.object({
     .array(
       z.object({
         id: z.string(),
-        account: z.object({
-          id: z.string(),
-          name: z.string(),
-          mask: z.string().nullable(),
-        }),
+        account: z
+          .object({
+            id: z.string(),
+            name: z.string(),
+            mask: z.string().nullable(),
+          })
+          .nullable(),
+        source: z.enum(["bank", "wallet"]).default("bank"),
+        walletEvidence: z
+          .object({
+            eventId: z.uuid(),
+            matchStatus: z.string(),
+            occurredAt: z.iso.datetime(),
+            city: z.string().nullable(),
+            region: z.string().nullable(),
+            country: z.string().nullable(),
+          })
+          .nullable()
+          .optional(),
         merchant: z.string().nullable(),
         name: z.string(),
         amount: z.number().nonnegative(),
@@ -207,8 +250,8 @@ export const transactionQueryResultSchema = z.object({
         currency: z.string().nullable(),
         date: z.iso.date(),
         datetime: z.string().datetime().nullable(),
-        pending: z.boolean(),
-        category: z.string(),
+        pending: z.boolean().nullable(),
+        category: z.string().nullable(),
         paymentChannel: z.string().nullable(),
         location: safeLocationSchema,
       }),

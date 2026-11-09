@@ -74,7 +74,7 @@ describe("native Telegram identity", () => {
       true,
     );
     expect(paths.some((path) => path.includes("audit_logs"))).toBe(true);
-    expect(sent[0]).toContain("You're linked");
+    expect(sent[0]).toContain("All set!");
   });
 
   test("does not dispatch a group message", async () => {

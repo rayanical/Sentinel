@@ -41,3 +41,22 @@ the Item sync advances, observes pending reconciliation when Sandbox produces
 it, replays sync to prove transaction deduplication, confirms the Telegram-facing
 responder can read the data, and removes the Plaid Item plus disposable user
 data. It never prints or returns an access token.
+
+## Launch a transaction from the demo Site
+
+Set `DEMO_TRANSACTIONS_ENABLED=true` and `PROACTIVE_INVESTIGATIONS_ENABLED=true`
+on the API, with `PLAID_ENV=sandbox`. Link an initialized Plaid Sandbox item and
+Wallet installation to the same Sentinel user. Configure the Site with that
+installation's endpoint and secret, and keep the API and its public webhook URL
+reachable.
+
+A bank transaction is created with Plaid's Sandbox API, then Plaid is asked to
+fire `SYNC_UPDATES_AVAILABLE`. Sentinel verifies and processes the webhook through
+its normal sync and investigation queue. A Wallet event is a separate action.
+Plaid's custom Sandbox transaction API accepts dates but does not let the launcher
+specify authorization time or location, so a particular Wallet match or location
+conflict is not guaranteed.
+
+If the Site reports that the transaction was created but the webhook failed, do
+not submit the same transaction again. Check the Plaid webhook configuration and
+retry the webhook separately.

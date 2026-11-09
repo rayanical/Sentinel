@@ -236,6 +236,7 @@ async function upsertPlaidItem(
       {
         institution_id: input.institutionId,
         institution_name: input.institutionName,
+        history_requested_days: 90,
         item_error_at: null,
         item_error_code: null,
         item_error_message: null,

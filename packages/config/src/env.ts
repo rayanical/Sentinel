@@ -37,6 +37,10 @@ const serverEnvSchema = z.object({
     .default("sandbox"),
   PLAID_WEBHOOK_URL: z.string().url().optional(),
   PLAID_WEBHOOK_PROCESSOR_TOKEN: z.string().min(32).optional(),
+  DEMO_TRANSACTIONS_ENABLED: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
   PROACTIVE_INVESTIGATIONS_ENABLED: z
     .enum(["true", "false"])
     .default("false")

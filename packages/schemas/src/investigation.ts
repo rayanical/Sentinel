@@ -106,6 +106,12 @@ export const investigationTransactionSchema = z
     pending: z.boolean(),
     category: z.array(z.string()),
     paymentChannel: z.string().nullable(),
+    simulatedContext: z
+      .literal(true)
+      .optional()
+      .describe(
+        "Demo-only authorization time and location were supplied by the simulator, not Plaid.",
+      ),
     location: z
       .object({
         city: z.string().optional(),

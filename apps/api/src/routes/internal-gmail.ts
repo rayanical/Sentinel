@@ -14,7 +14,9 @@ import {
   connectGmail,
   createGmailDraft,
   GmailDraftRecipientError,
+  getGmailDraftMessageId,
   searchGmail,
+  sendGmailDraft,
 } from "../services/gmail";
 import {
   getOwnedInvestigationContext,
@@ -27,6 +29,8 @@ interface GmailRouteDependencies {
   connect?: typeof connectGmail;
   search?: typeof searchGmail;
   draft?: typeof createGmailDraft;
+  getDraftMessageId?: typeof getGmailDraftMessageId;
+  sendDraft?: typeof sendGmailDraft;
   getCase?: typeof getOwnedInvestigationContext;
   createSupabase?: typeof createSupabaseServiceClient;
   timeoutMs?: number;
@@ -81,13 +85,47 @@ export function createInternalGmailRoutes(
           () => draft(userId, resolvedInput),
           dependencies.timeoutMs ?? 25_000,
         );
+        let approvalId: string | undefined;
+        if (result.status === "created") {
+          try {
+            const messageId = await (
+              dependencies.getDraftMessageId ?? getGmailDraftMessageId
+            )(userId, result.draftId, undefined, resolvedInput);
+            const prior = await supabase
+              .from("gmail_send_approvals")
+              .update({ status: "cancelled" })
+              .eq("user_id", userId)
+              .eq("status", "pending");
+            if (prior.error) throw prior.error;
+            const approval = await supabase
+              .from("gmail_send_approvals")
+              .insert({
+                user_id: userId,
+                draft_id: result.draftId,
+                message_id: messageId,
+                recipient: resolvedInput.recipient.email,
+                subject: resolvedInput.subject,
+                body: resolvedInput.body,
+              })
+              .select("id")
+              .single();
+            if (approval.error) throw approval.error;
+            approvalId = approval.data.id;
+          } catch {
+            // The Gmail draft remains available even if its send approval cannot be prepared.
+          }
+        }
         await audit(supabase, userId, "agent.tool.gmail_draft.completed", {
           operation: "draft",
           ...safeInput,
           status: result.status,
           sessionId,
         });
-        return c.json(result);
+        return c.json(
+          approvalId && result.status === "created"
+            ? { ...result, approvalId }
+            : result,
+        );
       } catch (error) {
         const invalid =
           error instanceof GmailDraftRecipientError ||
@@ -118,6 +156,60 @@ export function createInternalGmailRoutes(
           invalid ? 400 : notFound ? 404 : statusFor(classifyGmailError(error)),
         );
       }
+    })
+    .post("/approve-send", async (c) => {
+      const userId = c.get("userId");
+      const body = (await c.req.json().catch(() => null)) as {
+        approvalId?: unknown;
+        chatId?: unknown;
+        messageId?: unknown;
+      } | null;
+      if (
+        typeof body?.approvalId !== "string" ||
+        typeof body.chatId !== "string" ||
+        typeof body.messageId !== "string"
+      )
+        return c.json({ status: "invalid" }, 400);
+      const supabase = createSupabase();
+      const claim = await supabase
+        .from("gmail_send_approvals")
+        .update({ status: "sending" })
+        .eq("id", body.approvalId)
+        .eq("user_id", userId)
+        .eq("chat_id", body.chatId)
+        .eq("telegram_message_id", body.messageId)
+        .eq("status", "pending")
+        .select("*")
+        .maybeSingle();
+      if (claim.error || !claim.data)
+        return c.json({ status: "unavailable" }, 409);
+      const approval = claim.data;
+      let status: "sent" | "changed" | "unknown" = "unknown";
+      try {
+        const current = await (
+          dependencies.getDraftMessageId ?? getGmailDraftMessageId
+        )(userId, approval.draft_id);
+        if (current !== approval.message_id) status = "changed";
+        else {
+          await (dependencies.sendDraft ?? sendGmailDraft)(
+            userId,
+            approval.draft_id,
+          );
+          status = "sent";
+        }
+      } catch {
+        status = "unknown";
+      }
+      await supabase
+        .from("gmail_send_approvals")
+        .update({ status })
+        .eq("id", approval.id)
+        .eq("status", "sending");
+      await audit(supabase, userId, "gmail.draft_send", {
+        approvalId: approval.id,
+        status,
+      }).catch(() => undefined);
+      return c.json({ status });
     })
     .post("/connect", async (c) => {
       const userId = c.get("userId");

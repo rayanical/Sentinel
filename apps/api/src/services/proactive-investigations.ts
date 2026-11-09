@@ -15,6 +15,7 @@ import {
   recordBatchTriageInputSchema,
 } from "@sentinel/schemas";
 import { respondToFreshAgentSession } from "../lib/agent-response";
+import { chunks } from "../lib/chunks";
 import {
   type InvestigationBatchAlertCase,
   sendInvestigationBatchAlert,
@@ -197,28 +198,34 @@ export async function stageProactiveInvestigationBatch(input: {
   const lineages = [
     ...new Set(input.transactions.map((item) => item.lineageKey)),
   ];
-  const { data: priorItems, error: priorError } = await supabase
-    .from("proactive_investigation_batch_items")
-    .select("batch_id, lineage_key, plaid_transaction_id, status")
-    .in("lineage_key", lineages)
-    .neq("batch_id", batchId)
-    .limit(2_000);
-  if (priorError) throw priorError;
-  const priorBatchIds = [
-    ...new Set((priorItems ?? []).map((item) => item.batch_id)),
-  ];
-  const { data: priorBatches, error: priorBatchesError } = priorBatchIds.length
-    ? await supabase
-        .from("proactive_investigation_batches")
-        .select("id")
-        .eq("plaid_item_id", input.plaidItemId)
-        .eq("user_id", input.userId)
-        .in("id", priorBatchIds)
-    : { data: [], error: null };
-  if (priorBatchesError) throw priorBatchesError;
-  const scopedPriorBatchIds = new Set(
-    (priorBatches ?? []).map((batch) => batch.id),
-  );
+  const priorItems: Array<
+    Pick<
+      Tables<"proactive_investigation_batch_items">,
+      "batch_id" | "lineage_key" | "plaid_transaction_id" | "status"
+    >
+  > = [];
+  for (const chunk of chunks(lineages)) {
+    const { data, error } = await supabase
+      .from("proactive_investigation_batch_items")
+      .select("batch_id, lineage_key, plaid_transaction_id, status")
+      .in("lineage_key", chunk)
+      .neq("batch_id", batchId)
+      .limit(2_000);
+    if (error) throw error;
+    priorItems.push(...data);
+  }
+  const priorBatchIds = [...new Set(priorItems.map((item) => item.batch_id))];
+  const scopedPriorBatchIds = new Set<string>();
+  for (const chunk of chunks(priorBatchIds)) {
+    const { data, error } = await supabase
+      .from("proactive_investigation_batches")
+      .select("id")
+      .eq("plaid_item_id", input.plaidItemId)
+      .eq("user_id", input.userId)
+      .in("id", chunk);
+    if (error) throw error;
+    for (const batch of data) scopedPriorBatchIds.add(batch.id);
+  }
   const currentIdsByLineage = new Map<string, Set<string>>();
   for (const item of input.transactions) {
     const ids = currentIdsByLineage.get(item.lineageKey) ?? new Set<string>();
@@ -312,19 +319,21 @@ export async function finalizeProactiveInvestigationBatch(input: {
   }
 
   const plaidIds = staged.map((item) => item.plaid_transaction_id);
-  const { data: transactions, error: transactionsError } = await supabase
-    .from("transactions")
-    .select("id, plaid_transaction_id")
-    .eq("user_id", input.userId)
-    .eq("plaid_item_id", input.plaidItemId)
-    .in("plaid_transaction_id", plaidIds);
-  if (transactionsError) throw transactionsError;
-  const transactionIdByPlaidId = new Map(
-    transactions.map((transaction) => [
-      transaction.plaid_transaction_id,
-      transaction.id,
-    ]),
-  );
+  const transactionIdByPlaidId = new Map<string, string>();
+  for (const chunk of chunks(plaidIds)) {
+    const { data: transactions, error } = await supabase
+      .from("transactions")
+      .select("id, plaid_transaction_id")
+      .eq("user_id", input.userId)
+      .eq("plaid_item_id", input.plaidItemId)
+      .in("plaid_transaction_id", chunk);
+    if (error) throw error;
+    for (const transaction of transactions)
+      transactionIdByPlaidId.set(
+        transaction.plaid_transaction_id,
+        transaction.id,
+      );
+  }
   const transactionIds = [...new Set(transactionIdByPlaidId.values())];
   const snapshots = await getInvestigationTransactionSnapshots({
     supabase,
@@ -904,24 +913,33 @@ async function loadBatchCases(
   userId: string,
   investigationIds: string[],
 ) {
-  const { data, error } = await supabase
-    .from("investigations")
-    .select("id, transaction_id, status, assessment, result, metadata")
-    .eq("user_id", userId)
-    .in("id", [...new Set(investigationIds)]);
-  if (error) throw error;
-  return new Map(
-    (data ?? []).map((row) => [
-      row.id,
-      {
+  const cases = new Map<
+    string,
+    {
+      transactionId: string | null;
+      status: Tables<"investigations">["status"];
+      assessment: Tables<"investigations">["assessment"];
+      result: ReturnType<typeof investigationResultSchema.parse> | null;
+      metadata: Tables<"investigations">["metadata"];
+    }
+  >();
+  for (const ids of chunks([...new Set(investigationIds)])) {
+    const { data, error } = await supabase
+      .from("investigations")
+      .select("id, transaction_id, status, assessment, result, metadata")
+      .eq("user_id", userId)
+      .in("id", ids);
+    if (error) throw error;
+    for (const row of data)
+      cases.set(row.id, {
         transactionId: row.transaction_id,
         status: row.status,
         assessment: row.assessment,
         result: row.result ? investigationResultSchema.parse(row.result) : null,
         metadata: row.metadata,
-      },
-    ]),
-  );
+      });
+  }
+  return cases;
 }
 
 async function persistBatchSessionState(
@@ -1068,31 +1086,33 @@ async function loadBatchDeliveryCases(
   userId: string,
   investigationIds: string[],
 ): Promise<InvestigationBatchAlertCase[]> {
-  const { data: rows, error } = await supabase
-    .from("investigations")
-    .select("id, transaction_id, status, result, metadata")
-    .eq("user_id", userId)
-    .in("id", investigationIds);
-  if (error) throw error;
   const result: InvestigationBatchAlertCase[] = [];
-  for (const row of rows ?? []) {
-    if (row.status !== "completed" && row.status !== "needs_user") continue;
-    const metadata =
-      row.metadata && typeof row.metadata === "object"
-        ? (row.metadata as Record<string, unknown>)
-        : {};
-    const caseState =
-      metadata.case && typeof metadata.case === "object"
-        ? (metadata.case as Record<string, unknown>)
-        : {};
-    const snapshot = caseState.transactionSnapshot;
-    if (!row.transaction_id || !snapshot || !row.result) continue;
-    result.push({
-      investigationId: row.id,
-      transactionId: row.transaction_id,
-      transaction: snapshot as InvestigationBatchAlertCase["transaction"],
-      result: investigationResultSchema.parse(row.result),
-    });
+  for (const ids of chunks(investigationIds)) {
+    const { data: rows, error } = await supabase
+      .from("investigations")
+      .select("id, transaction_id, status, result, metadata")
+      .eq("user_id", userId)
+      .in("id", ids);
+    if (error) throw error;
+    for (const row of rows ?? []) {
+      if (row.status !== "completed" && row.status !== "needs_user") continue;
+      const metadata =
+        row.metadata && typeof row.metadata === "object"
+          ? (row.metadata as Record<string, unknown>)
+          : {};
+      const caseState =
+        metadata.case && typeof metadata.case === "object"
+          ? (metadata.case as Record<string, unknown>)
+          : {};
+      const snapshot = caseState.transactionSnapshot;
+      if (!row.transaction_id || !snapshot || !row.result) continue;
+      result.push({
+        investigationId: row.id,
+        transactionId: row.transaction_id,
+        transaction: snapshot as InvestigationBatchAlertCase["transaction"],
+        result: investigationResultSchema.parse(row.result),
+      });
+    }
   }
   if (result.length !== investigationIds.length)
     throw new ProactiveBatchFailure("investigation_missing");

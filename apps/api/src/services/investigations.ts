@@ -20,6 +20,7 @@ import {
   startInvestigationOutputSchema,
 } from "@sentinel/schemas";
 import { z } from "zod";
+import { chunks } from "../lib/chunks";
 import type { createSupabaseServiceClient } from "../lib/supabase";
 import { toJson } from "./plaid-items";
 import { getWalletEvidence } from "./wallet-evidence";
@@ -343,23 +344,27 @@ export async function getInvestigationTransactionSnapshots(input: {
   includeRemoved?: boolean;
 }) {
   if (input.transactionIds.length === 0) return [];
-  let query = input.supabase
-    .from("transactions")
-    .select(transactionSelect)
-    .eq("user_id", input.userId)
-    .in("id", input.transactionIds);
-  if (!input.includeRemoved) query = query.is("removed_at", null);
-  const { data, error } = await query;
-  if (error)
-    throw new InvestigationError("database", "Transaction lookup failed");
-  try {
-    return data.map(normalizeTransactionRow);
-  } catch {
-    throw new InvestigationError(
-      "database",
-      "Transaction normalization failed",
-    );
+  const snapshots: ReturnType<typeof normalizeTransactionRow>[] = [];
+  for (const ids of chunks([...new Set(input.transactionIds)])) {
+    let query = input.supabase
+      .from("transactions")
+      .select(transactionSelect)
+      .eq("user_id", input.userId)
+      .in("id", ids);
+    if (!input.includeRemoved) query = query.is("removed_at", null);
+    const { data, error } = await query;
+    if (error)
+      throw new InvestigationError("database", "Transaction lookup failed");
+    try {
+      snapshots.push(...data.map(normalizeTransactionRow));
+    } catch {
+      throw new InvestigationError(
+        "database",
+        "Transaction normalization failed",
+      );
+    }
   }
+  return snapshots;
 }
 
 function sessionIdFromState(value: unknown) {
@@ -697,10 +702,11 @@ const transactionRowSchema = z.object({
   category: z.unknown(),
   payment_channel: z.string().nullable(),
   location: z.unknown(),
+  metadata: z.unknown().optional(),
   plaid_accounts: z.union([accountSchema, z.array(accountSchema)]),
 });
 const transactionSelect =
-  "id, amount, merchant_name, name, iso_currency_code, unofficial_currency_code, date, datetime, authorized_date, authorized_datetime, pending, category, payment_channel, location, plaid_accounts!transactions_account_user_fk(id, name, mask)";
+  "id, amount, merchant_name, name, iso_currency_code, unofficial_currency_code, date, datetime, authorized_date, authorized_datetime, pending, category, payment_channel, location, metadata, plaid_accounts!transactions_account_user_fk(id, name, mask)";
 
 async function loadTransaction(input: {
   supabase: Supabase;
@@ -751,6 +757,12 @@ function normalizeTransactionRow(value: unknown): InvestigationTransaction {
     pending: row.pending,
     category: safeCategories(row.category),
     paymentChannel: row.payment_channel,
+    ...(typeof row.metadata === "object" &&
+    row.metadata !== null &&
+    "simulatedTransactionContext" in row.metadata &&
+    row.metadata.simulatedTransactionContext === true
+      ? { simulatedContext: true as const }
+      : {}),
     location: safeLocation(row.location),
   });
 }

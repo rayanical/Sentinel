@@ -481,6 +481,70 @@ export async function searchGmail(
 
 export class GmailDraftRecipientError extends Error {}
 
+export async function getGmailDraftMessageId(
+  userId: string,
+  draftId: string,
+  client?: GmailProviderClient,
+  expected?: ResolvedGmailDraftInput,
+) {
+  const env = parseServerEnv(process.env);
+  const provider =
+    client ??
+    (env.COMPOSIO_API_KEY && createComposioGmailClient(env.COMPOSIO_API_KEY));
+  if (!provider) throw new Error("Gmail is not configured");
+  const response = await provider.execute({
+    actionSlug: "GMAIL_GET_DRAFT",
+    userId: `sentinel:${userId}`,
+    arguments: { draft_id: draftId, user_id: "me", format: "full" },
+  });
+  const data = actionData(response);
+  const message = record(data?.message);
+  const id = text(message?.messageId ?? message?.id);
+  if (!id) throw new Error("Gmail did not return a draft message ID");
+  if (expected) {
+    const headers = Array.isArray(record(message?.payload)?.headers)
+      ? (record(message?.payload)?.headers as unknown[])
+      : [];
+    const extraRecipients = headers.some((header) => {
+      const value = record(header);
+      return (
+        ["cc", "bcc"].includes(String(value?.name ?? "").toLowerCase()) &&
+        Boolean(text(value?.value))
+      );
+    });
+    if (
+      extraRecipients ||
+      text(message?.to)?.toLowerCase() !==
+        expected.recipient.email.toLowerCase() ||
+      text(message?.subject) !== expected.subject ||
+      text(message?.messageText) !== expected.body ||
+      (Array.isArray(message?.attachmentList) &&
+        message.attachmentList.length > 0)
+    )
+      throw new Error("Saved Gmail draft does not match the requested message");
+  }
+  return id;
+}
+
+export async function sendGmailDraft(
+  userId: string,
+  draftId: string,
+  client?: GmailProviderClient,
+) {
+  const env = parseServerEnv(process.env);
+  const provider =
+    client ??
+    (env.COMPOSIO_API_KEY && createComposioGmailClient(env.COMPOSIO_API_KEY));
+  if (!provider) throw new Error("Gmail is not configured");
+  actionData(
+    await provider.execute({
+      actionSlug: "GMAIL_SEND_DRAFT",
+      userId: `sentinel:${userId}`,
+      arguments: { draft_id: draftId, user_id: "me" },
+    }),
+  );
+}
+
 function actionData(response: unknown) {
   const outer = record(response);
   if (outer?.successful === false) {

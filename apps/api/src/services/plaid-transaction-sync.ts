@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
+import { parseServerEnv } from "@sentinel/config";
 import type { Json, TablesInsert, TablesUpdate } from "@sentinel/db";
 import type { PlaidApi } from "plaid";
+import { chunks } from "../lib/chunks";
 import { createPlaidClient } from "../lib/plaid";
 import { createSupabaseServiceClient } from "../lib/supabase";
 import {
@@ -28,6 +30,7 @@ type PlaidAccount = {
 };
 
 type PlaidTransaction = {
+  sentinel_demo_context?: boolean;
   account_id: string;
   amount: number;
   authorized_date?: string | null;
@@ -114,6 +117,9 @@ export async function syncPlaidItem(
         if (createProactiveBatch) {
           pages.push(page);
         } else {
+          await applyDemoTransactionContext(supabase, item.id, item.user_id, [
+            page,
+          ]);
           await persistSyncPage(supabase, {
             accounts: page.accounts,
             added: page.added,
@@ -131,6 +137,9 @@ export async function syncPlaidItem(
       plaid,
     });
 
+    if (createProactiveBatch) {
+      await applyDemoTransactionContext(supabase, item.id, item.user_id, pages);
+    }
     const changedTransactions = createProactiveBatch
       ? await collectMeaningfullyChangedOutflows(supabase, {
           itemId: item.id,
@@ -205,6 +214,50 @@ export async function syncPlaidItem(
     throw error;
   } finally {
     await releaseSyncLease(supabase, item.id, lockToken);
+  }
+}
+
+export async function applyDemoTransactionContext(
+  supabase: SupabaseServiceClient,
+  itemId: string,
+  userId: string,
+  pages: PlaidSyncPage[],
+) {
+  const env = parseServerEnv(process.env);
+  if (!env.DEMO_TRANSACTIONS_ENABLED || env.PLAID_ENV !== "sandbox") return;
+  const transactions = pages.flatMap((page) => [
+    ...page.added,
+    ...page.modified,
+  ]);
+  const markers = transactions.flatMap((transaction) => {
+    const marker = transaction.name.match(/\bSDEMO[a-f0-9]{12}\b/i)?.[0];
+    return marker ? [marker] : [];
+  });
+  if (!markers.length) return;
+  const { data, error } = await supabase
+    .from("demo_transaction_context")
+    .select("*")
+    .eq("user_id", userId)
+    .eq("plaid_item_id", itemId)
+    .in("marker", markers);
+  if (error) throw error;
+  const contexts = new Map(data.map((context) => [context.marker, context]));
+  for (const transaction of transactions) {
+    const marker = transaction.name.match(/\bSDEMO[a-f0-9]{12}\b/i)?.[0];
+    const context = marker && contexts.get(marker);
+    if (!context) continue;
+    transaction.name = transaction.name.replace(marker, "").trim();
+    transaction.merchant_name =
+      transaction.merchant_name?.replace(marker, "").trim() || transaction.name;
+    transaction.authorized_datetime = context.authorized_at;
+    transaction.authorized_date = context.authorized_at.slice(0, 10);
+    transaction.location = {
+      city: context.city,
+      region: context.region,
+      country: context.country,
+    };
+    transaction.payment_channel = context.payment_channel;
+    transaction.sentinel_demo_context = true;
   }
 }
 
@@ -355,18 +408,24 @@ async function collectMeaningfullyChangedOutflows(
   );
   if (events.length === 0) return [];
   const ids = events.map(({ transaction }) => transaction.transaction_id);
-  const { data: before, error } = await supabase
-    .from("transactions")
-    .select(
-      "plaid_transaction_id, amount, merchant_name, name, iso_currency_code, unofficial_currency_code, date, datetime, authorized_date, authorized_datetime, pending, category, payment_channel, location, personal_finance_category, metadata, removed_at",
-    )
-    .eq("user_id", input.userId)
-    .eq("plaid_item_id", input.itemId)
-    .in("plaid_transaction_id", ids);
-  if (error) throw error;
-  const beforeById = new Map(
-    before.map((row) => [row.plaid_transaction_id, row]),
-  );
+  const beforeById = new Map<
+    string,
+    Parameters<typeof proactiveTransactionFingerprint>[0] & {
+      removed_at: string | null;
+    }
+  >();
+  for (const chunk of chunks(ids)) {
+    const { data: before, error } = await supabase
+      .from("transactions")
+      .select(
+        "plaid_transaction_id, amount, merchant_name, name, iso_currency_code, unofficial_currency_code, date, datetime, authorized_date, authorized_datetime, pending, category, payment_channel, location, personal_finance_category, metadata, removed_at",
+      )
+      .eq("user_id", input.userId)
+      .eq("plaid_item_id", input.itemId)
+      .in("plaid_transaction_id", chunk);
+    if (error) throw error;
+    for (const row of before) beforeById.set(row.plaid_transaction_id, row);
+  }
 
   const changes: PlaidTransactionChange[] = [];
   for (const { transaction, changeType } of events) {
@@ -743,6 +802,9 @@ function mapPlaidTransaction(
       pendingTransactionId: transaction.pending_transaction_id ?? null,
       transactionCode: transaction.transaction_code ?? null,
       website: transaction.website ?? null,
+      ...(transaction.sentinel_demo_context
+        ? { simulatedTransactionContext: true }
+        : {}),
     }),
     name: transaction.name,
     payment_channel: transaction.payment_channel ?? null,
@@ -796,14 +858,14 @@ async function markRemovedTransactions(
     return;
   }
 
-  const { error } = await supabase
-    .from("transactions")
-    .update({ removed_at: new Date().toISOString() })
-    .eq("user_id", userId)
-    .in("plaid_transaction_id", ids);
-
-  if (error) {
-    throw error;
+  const removedAt = new Date().toISOString();
+  for (const chunk of chunks(ids)) {
+    const { error } = await supabase
+      .from("transactions")
+      .update({ removed_at: removedAt })
+      .eq("user_id", userId)
+      .in("plaid_transaction_id", chunk);
+    if (error) throw error;
   }
 }
 
@@ -836,17 +898,17 @@ async function markSupersededPendingTransactions(
     return;
   }
 
-  const { error } = await supabase
-    .from("transactions")
-    .update({ removed_at: new Date().toISOString() })
-    .eq("user_id", input.userId)
-    .eq("plaid_item_id", input.plaidItemId)
-    .eq("pending", true)
-    .is("removed_at", null)
-    .in("plaid_transaction_id", pendingTransactionIds);
-
-  if (error) {
-    throw error;
+  const removedAt = new Date().toISOString();
+  for (const chunk of chunks(pendingTransactionIds)) {
+    const { error } = await supabase
+      .from("transactions")
+      .update({ removed_at: removedAt })
+      .eq("user_id", input.userId)
+      .eq("plaid_item_id", input.plaidItemId)
+      .eq("pending", true)
+      .is("removed_at", null)
+      .in("plaid_transaction_id", chunk);
+    if (error) throw error;
   }
 }
 

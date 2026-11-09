@@ -92,6 +92,7 @@ export const createGmailDraftOutputSchema = z.discriminatedUnion("status", [
       provider: z.literal("gmail"),
       status: z.literal("created"),
       draftId: z.string().min(1),
+      approvalId: z.uuid().optional(),
     })
     .strict(),
   z

@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { parseServerEnv } from "@sentinel/config";
 import type { Json } from "@sentinel/db";
 import type { WalletTelemetryPayload } from "@sentinel/schemas";
@@ -27,6 +27,28 @@ export function createWalletSecret() {
   return randomBytes(32).toString("base64url");
 }
 
+export function isWalletSecretValid(
+  secret: string,
+  installation: { secret_hash: string; demo_secret_hash?: string | null },
+) {
+  const env = parseServerEnv(process.env);
+  const supplied = Buffer.from(hashWalletSecret(secret));
+  const candidates = [
+    installation.secret_hash,
+    ...(env.DEMO_TRANSACTIONS_ENABLED &&
+    env.PLAID_ENV === "sandbox" &&
+    installation.demo_secret_hash
+      ? [installation.demo_secret_hash]
+      : []),
+  ];
+  return candidates.some((candidate) => {
+    const stored = Buffer.from(candidate);
+    return (
+      stored.length === supplied.length && timingSafeEqual(stored, supplied)
+    );
+  });
+}
+
 export function walletPublicConfig() {
   const env = parseServerEnv(process.env);
   return {
@@ -47,13 +69,13 @@ export async function ingestWalletEvent(input: {
 }) {
   const { data: installation, error } = await input.supabase
     .from("wallet_installations")
-    .select("id, user_id, secret_hash, enabled")
+    .select("id, user_id, secret_hash, demo_secret_hash, enabled")
     .eq("id", input.installationId)
     .maybeSingle();
   if (error) throw error;
   if (!installation?.enabled)
     throw new WalletTelemetryError("not_found", "Installation unavailable");
-  if (hashWalletSecret(input.secret) !== installation.secret_hash)
+  if (!isWalletSecretValid(input.secret, installation))
     throw new WalletTelemetryError(
       "unauthorized",
       "Invalid installation secret",

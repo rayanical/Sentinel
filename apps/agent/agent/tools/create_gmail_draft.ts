@@ -7,7 +7,7 @@ import {
 
 export default defineTool({
   description:
-    "Save a plain-text refund-request or bank-dispute draft in the user's Gmail for review when the user asks Sentinel to help resolve the case. Load the exact investigation and ground the text in its evidence and user statements. A recipient may be supplied by the user, verified in a selected Gmail message, or passed as a research_evidence token from official support research for the same case and purpose. Never pass a web-researched address as user_provided. This creates a draft only and cannot send. If status is unknown, tell the user to check Gmail Drafts before retrying; do not automatically retry.",
+    "Save a plain-text refund-request or bank-dispute draft in Gmail when requested. Ground it in the exact investigation and the user's statements. A recipient may be supplied by the user, verified in a selected Gmail message, or passed as a research_evidence token from official support research. Never pass a web-researched address as user_provided. Telegram presents the draft and a Send button when approvalId is returned. Only that button can authorize sending. If status is unknown, ask the user to check Gmail Drafts before retrying.",
   inputSchema: createGmailDraftInputSchema,
   outputSchema: createGmailDraftOutputSchema,
   execute(input, ctx) {

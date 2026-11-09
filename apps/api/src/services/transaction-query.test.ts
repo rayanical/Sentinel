@@ -1,9 +1,66 @@
 import { describe, expect, test } from "bun:test";
 import type { Json } from "@sentinel/db";
-import { queryTransactions, resolveDateRange } from "./transaction-query";
+import {
+  classifyHistoryCoverage,
+  queryTransactions,
+  resolveDateRange,
+  walletFilterInfo,
+} from "./transaction-query";
 
 const userA = "00000000-0000-4000-8000-000000000001";
 const cursorSecret = "a-secure-test-secret-that-is-long-enough";
+
+test("history coverage distinguishes loading, unknown, and outside the requested window", () => {
+  const item = {
+    institution: "Bank",
+    requestedFrom: "2026-08-11",
+    historicalReady: true,
+    initialReady: true,
+    lastSyncedAt: "2026-11-09T00:00:00Z",
+    connectionStatus: "active",
+  };
+  const period = { from: "2026-05-01", to: "2026-05-31" };
+  expect(classifyHistoryCoverage({ items: [item] }, period).status).toBe(
+    "outside_requested_history",
+  );
+  expect(
+    classifyHistoryCoverage(
+      { items: [{ ...item, historicalReady: false }] },
+      period,
+    ).status,
+  ).toBe("loading");
+  expect(
+    classifyHistoryCoverage(
+      { items: [{ ...item, requestedFrom: null }] },
+      period,
+    ).status,
+  ).toBe("unknown");
+  expect(
+    classifyHistoryCoverage(
+      {
+        items: [item, { ...item, institution: "Other", historicalReady: null }],
+      },
+      period,
+    ).status,
+  ).toBe("unknown");
+  expect(
+    classifyHistoryCoverage(
+      { items: [item] },
+      { from: "2026-09-01", to: "2026-09-30" },
+    ).status,
+  ).toBe("within_requested_window_unverified");
+});
+
+test("bank-specific filters explicitly report that unmatched Wallet purchases were excluded", () => {
+  expect(walletFilterInfo({ merchant: "Coffee" })).toEqual({
+    included: true,
+    unsupportedFilters: [],
+  });
+  expect(walletFilterInfo({ pending: false, categories: ["FOOD"] })).toEqual({
+    included: false,
+    unsupportedFilters: ["categories", "pending"],
+  });
+});
 
 function listRow(input: Partial<Record<string, unknown>> = {}) {
   return {
@@ -29,7 +86,11 @@ function listRow(input: Partial<Record<string, unknown>> = {}) {
   };
 }
 
-function fakeSupabase(responses: Json[], timezone: string | null = "UTC") {
+function fakeSupabase(
+  responses: Json[],
+  timezone: string | null = "UTC",
+  coverage: Json = { items: [] },
+) {
   const rpcCalls: Array<{
     args: { p_query: Json; p_user_id: string };
     name: string;
@@ -46,6 +107,8 @@ function fakeSupabase(responses: Json[], timezone: string | null = "UTC") {
         }),
       }),
       rpc: (name: string, args: { p_query: Json; p_user_id: string }) => {
+        if (name === "transaction_history_coverage")
+          return Promise.resolve({ data: coverage, error: null });
         rpcCalls.push({ args, name });
         const result = Promise.resolve({
           data: responses[responseIndex++] ?? { rows: [] },
@@ -65,6 +128,69 @@ function fakeSupabase(responses: Json[], timezone: string | null = "UTC") {
 }
 
 describe("queryTransactions RPC boundary", () => {
+  test("returns a Wallet-only observation without inventing bank fields", async () => {
+    const fake = fakeSupabase([
+      {
+        rows: [
+          listRow({
+            source: "wallet",
+            accountId: null,
+            accountName: null,
+            accountMask: null,
+            category: null,
+            pending: null,
+            walletEventId: "00000000-0000-4000-8000-000000000101",
+            walletMatchStatus: "unmatched",
+            walletOccurredAt: "2026-06-15T12:00:00+00:00",
+          }),
+        ],
+      },
+    ]);
+    const result = await queryTransactions({
+      cursorSecret,
+      query: { operation: "list", filters: {}, limit: 20 },
+      supabase: fake.client,
+      userId: userA,
+    });
+    expect(result.records?.[0]).toMatchObject({
+      source: "wallet",
+      account: null,
+      category: null,
+      pending: null,
+      walletEvidence: {
+        matchStatus: "unmatched",
+        occurredAt: "2026-06-15T12:00:00.000Z",
+      },
+    });
+    expect(result.walletFilter?.included).toBe(true);
+  });
+  test("reports incomplete history alongside a bank-only spending total", async () => {
+    const fake = fakeSupabase([{ rows: [] }], "UTC", {
+      items: [
+        {
+          institution: "Bank",
+          requestedFrom: "2026-08-11",
+          historicalReady: true,
+          initialReady: true,
+          lastSyncedAt: "2026-11-09T00:00:00Z",
+          connectionStatus: "active",
+        },
+      ],
+    });
+    const result = await queryTransactions({
+      cursorSecret,
+      now: new Date("2026-11-09T12:00:00Z"),
+      query: {
+        operation: "aggregate",
+        filters: { dateRange: { from: "2026-05-01", to: "2026-05-31" } },
+        aggregate: { metrics: ["total"] },
+        limit: 20,
+      },
+      supabase: fake.client,
+      userId: userA,
+    });
+    expect(result.coverage?.status).toBe("outside_requested_history");
+  });
   test("returns exact server-computed cash flow without model arithmetic", async () => {
     const fake = fakeSupabase([
       {
@@ -160,7 +286,7 @@ describe("queryTransactions RPC boundary", () => {
         },
         p_user_id: userA,
       },
-      name: "query_transactions_private",
+      name: "query_purchases_private",
     });
     expect(result.records?.[0]).toMatchObject({
       amount: 28.34,

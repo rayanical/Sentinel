@@ -116,8 +116,9 @@ export function WalletTelemetrySettings({
       <div className="space-y-2 text-sm">
         <p className="font-medium">Set up on your iPhone</p>
         <p className="text-muted-foreground">
-          A prebuilt Shortcut is not included. You need an iPhone with a Wallet
-          transaction automation and an API URL reachable from that phone.
+          {downloadUrl
+            ? "Download the Shortcut below and configure it with your credentials. Your iPhone needs to be able to reach the API URL."
+            : "You'll need a Shortcut and a Wallet transaction automation on your iPhone, plus an API URL reachable from that phone."}
         </p>
         <ol className="list-decimal space-y-1 pl-5 text-muted-foreground">
           <li>Create credentials above and save them in a private place.</li>
@@ -126,10 +127,9 @@ export function WalletTelemetrySettings({
             you want to use. Choose Run Immediately if available.
           </li>
           <li>
-            Build a Shortcut that sends a JSON POST to the URL above with the
-            Authorization header. Include amount and timestamp. Include merchant
-            and currency when available: both are needed for a trusted match.
-            Card and eventId are optional.
+            {downloadUrl
+              ? "Configure the downloaded Shortcut with the POST URL and Authorization header shown above."
+              : "Configure your Shortcut to send a JSON POST to the URL above with the Authorization header. Include amount, timestamp, merchant, and currency when available."}
           </li>
           <li>
             Run a test on the phone, then refresh here to check for a received

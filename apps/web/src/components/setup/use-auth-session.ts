@@ -87,5 +87,10 @@ export function useAuthSession() {
     }
   }
 
-  return { message, session, signOut, status, submit };
+  function clearMessage() {
+    setMessage(null);
+    setStatus("idle");
+  }
+
+  return { clearMessage, message, session, signOut, status, submit };
 }

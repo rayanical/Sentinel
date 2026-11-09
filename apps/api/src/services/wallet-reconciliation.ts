@@ -1,4 +1,5 @@
 import type { Json } from "@sentinel/db";
+import { chunks } from "../lib/chunks";
 import type { createSupabaseServiceClient } from "../lib/supabase";
 
 type Supabase = ReturnType<typeof createSupabaseServiceClient>;
@@ -259,58 +260,60 @@ export async function reconcilePlaidTransactions(
   input: { plaidTransactionIds: string[]; userId: string },
 ) {
   if (input.plaidTransactionIds.length === 0) return [];
-  const { data: transactions, error } = await supabase
-    .from("transactions")
-    .select("id, amount, metadata, plaid_transaction_id")
-    .eq("user_id", input.userId)
-    .in("plaid_transaction_id", input.plaidTransactionIds);
-  if (error) throw error;
   const results = [];
-  for (const transaction of transactions) {
-    const pendingPlaidId = metadataText(
-      transaction.metadata,
-      "pendingTransactionId",
-    );
-    if (pendingPlaidId) {
-      const { data: pending } = await supabase
-        .from("transactions")
-        .select("id, amount")
-        .eq("user_id", input.userId)
-        .eq("plaid_transaction_id", pendingPlaidId)
-        .maybeSingle();
-      if (pending) {
-        const { data: inherited, error: inheritError } = await supabase
-          .from("wallet_events")
-          .update({
-            match_reasons: pendingReplacementReasons(
-              Number(pending.amount),
-              Number(transaction.amount),
-            ),
-            match_status: "matched",
-            matched_at: new Date().toISOString(),
-            matched_transaction_id: transaction.id,
-          })
+  for (const ids of chunks(input.plaidTransactionIds)) {
+    const { data: transactions, error } = await supabase
+      .from("transactions")
+      .select("id, amount, metadata, plaid_transaction_id")
+      .eq("user_id", input.userId)
+      .in("plaid_transaction_id", ids);
+    if (error) throw error;
+    for (const transaction of transactions) {
+      const pendingPlaidId = metadataText(
+        transaction.metadata,
+        "pendingTransactionId",
+      );
+      if (pendingPlaidId) {
+        const { data: pending } = await supabase
+          .from("transactions")
+          .select("id, amount")
           .eq("user_id", input.userId)
-          .eq("matched_transaction_id", pending.id)
-          .select("id");
-        if (inheritError) throw inheritError;
-        if (inherited.length > 0) {
-          results.push({
-            status: "inherited" as const,
-            transactionId: transaction.id,
-          });
-          continue;
+          .eq("plaid_transaction_id", pendingPlaidId)
+          .maybeSingle();
+        if (pending) {
+          const { data: inherited, error: inheritError } = await supabase
+            .from("wallet_events")
+            .update({
+              match_reasons: pendingReplacementReasons(
+                Number(pending.amount),
+                Number(transaction.amount),
+              ),
+              match_status: "matched",
+              matched_at: new Date().toISOString(),
+              matched_transaction_id: transaction.id,
+            })
+            .eq("user_id", input.userId)
+            .eq("matched_transaction_id", pending.id)
+            .select("id");
+          if (inheritError) throw inheritError;
+          if (inherited.length > 0) {
+            results.push({
+              status: "inherited" as const,
+              transactionId: transaction.id,
+            });
+            continue;
+          }
         }
       }
-    }
 
-    const transactionTimeWindow = await walletEventsNearTransaction(
-      supabase,
-      input.userId,
-      transaction.id,
-    );
-    for (const eventId of transactionTimeWindow)
-      results.push(await reconcileWalletEvent(supabase, eventId));
+      const transactionTimeWindow = await walletEventsNearTransaction(
+        supabase,
+        input.userId,
+        transaction.id,
+      );
+      for (const eventId of transactionTimeWindow)
+        results.push(await reconcileWalletEvent(supabase, eventId));
+    }
   }
   return results;
 }

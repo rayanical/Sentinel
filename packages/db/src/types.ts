@@ -9,6 +9,84 @@ export type Json =
 export type Database = {
   public: {
     Tables: {
+      demo_transaction_context: {
+        Row: {
+          marker: string;
+          user_id: string;
+          plaid_item_id: string;
+          authorized_at: string;
+          city: string | null;
+          region: string | null;
+          country: string | null;
+          payment_channel: string | null;
+          created_at: string;
+        };
+        Insert: {
+          marker: string;
+          user_id: string;
+          plaid_item_id: string;
+          authorized_at: string;
+          city?: string | null;
+          region?: string | null;
+          country?: string | null;
+          payment_channel?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          marker?: string;
+          user_id?: string;
+          plaid_item_id?: string;
+          authorized_at?: string;
+          city?: string | null;
+          region?: string | null;
+          country?: string | null;
+          payment_channel?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      gmail_send_approvals: {
+        Row: {
+          id: string;
+          user_id: string;
+          draft_id: string;
+          message_id: string;
+          recipient: string;
+          subject: string;
+          body: string;
+          chat_id: string | null;
+          telegram_message_id: string | null;
+          status: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          user_id: string;
+          draft_id: string;
+          message_id: string;
+          recipient: string;
+          subject: string;
+          body: string;
+          chat_id?: string | null;
+          telegram_message_id?: string | null;
+          status?: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          draft_id?: string;
+          message_id?: string;
+          recipient?: string;
+          subject?: string;
+          body?: string;
+          chat_id?: string | null;
+          telegram_message_id?: string | null;
+          status?: string;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
       audit_logs: {
         Row: {
           action: string;
@@ -456,6 +534,7 @@ export type Database = {
       };
       plaid_items: {
         Row: {
+          history_requested_days: number | null;
           created_at: string;
           id: string;
           institution_id: string | null;
@@ -476,6 +555,7 @@ export type Database = {
           user_id: string;
         };
         Insert: {
+          history_requested_days?: number | null;
           created_at?: string;
           id?: string;
           institution_id?: string | null;
@@ -496,6 +576,7 @@ export type Database = {
           user_id: string;
         };
         Update: {
+          history_requested_days?: number | null;
           created_at?: string;
           id?: string;
           institution_id?: string | null;
@@ -801,6 +882,7 @@ export type Database = {
       };
       wallet_installations: {
         Row: {
+          demo_secret_hash: string | null;
           created_at: string;
           enabled: boolean;
           id: string;
@@ -810,6 +892,7 @@ export type Database = {
           user_id: string;
         };
         Insert: {
+          demo_secret_hash?: string | null;
           created_at?: string;
           enabled?: boolean;
           id?: string;
@@ -900,6 +983,14 @@ export type Database = {
       [_ in never]: never;
     };
     Functions: {
+      query_purchases_private: {
+        Args: { p_query: Json; p_user_id: string };
+        Returns: Json;
+      };
+      transaction_history_coverage: {
+        Args: { p_query: Json; p_user_id: string };
+        Returns: Json;
+      };
       acquire_plaid_sync_lock: {
         Args: {
           p_item_id: string;

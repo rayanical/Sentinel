@@ -10,6 +10,7 @@ export function Status({
 
   return (
     <p
+      role={state === "error" ? "alert" : "status"}
       className={
         state === "error"
           ? "mt-4 rounded-md border border-red-200 bg-red-50 p-3 text-sm text-red-700"

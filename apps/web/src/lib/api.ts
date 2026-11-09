@@ -1,4 +1,6 @@
 import {
+  connectGmailOutputSchema,
+  connectGoogleCalendarOutputSchema,
   plaidItemsResponseSchema,
   plaidLinkTokenResponseSchema,
   plaidSyncResponseSchema,
@@ -49,6 +51,18 @@ export class ApiError extends Error {
 export function createPlaidLinkToken(token: string) {
   return postJson("/v1/plaid/link-token", { token }).then((payload) =>
     plaidLinkTokenResponseSchema.parse(payload),
+  );
+}
+
+export function connectGoogleIntegration(
+  token: string,
+  provider: "gmail" | "calendar",
+) {
+  return postJson(`/v1/integrations/${provider}/connect`, { token }).then(
+    (payload) =>
+      provider === "gmail"
+        ? connectGmailOutputSchema.parse(payload)
+        : connectGoogleCalendarOutputSchema.parse(payload),
   );
 }
 

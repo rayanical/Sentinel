@@ -22,24 +22,32 @@ interface ResolvedRange {
 }
 
 const rpcListRowSchema = z.object({
-  accountId: z.string(),
+  accountId: z.string().nullable(),
   accountMask: z.string().nullable(),
-  accountName: z.string(),
+  accountName: z.string().nullable(),
+  source: z.enum(["bank", "wallet"]).default("bank"),
+  walletEventId: z.string().nullable().optional(),
+  walletMatchStatus: z.string().nullable().optional(),
+  walletOccurredAt: z.iso.datetime({ offset: true }).nullable().optional(),
+  walletCity: z.string().nullable().optional(),
+  walletRegion: z.string().nullable().optional(),
+  walletCountry: z.string().nullable().optional(),
   amount: z.coerce.number().nonnegative(),
-  category: z.string(),
+  category: z.string().nullable(),
   city: z.string().nullable(),
   country: z.string().nullable(),
   currency: z.string(),
   date: z.iso.date(),
-  datetime: z.string().datetime().nullable(),
+  datetime: z.iso.datetime({ offset: true }).nullable(),
   direction: z.enum(["inflow", "outflow"]),
   id: z.string(),
   merchant: z.string().nullable(),
   name: z.string(),
   paymentChannel: z.string().nullable(),
-  pending: z.boolean(),
+  pending: z.boolean().nullable(),
   region: z.string().nullable(),
   sortValue: z.string(),
+  sortTime: z.iso.datetime({ offset: true }).optional(),
 });
 
 const rpcAggregateRowSchema = z.object({
@@ -57,7 +65,42 @@ const rpcAggregateRowSchema = z.object({
 
 const rpcListResultSchema = z.object({
   rows: z.array(rpcListRowSchema).max(101),
+  coverage: z.unknown().optional(),
 });
+const coverageItemsSchema = z.object({
+  items: z.array(
+    z.object({
+      institution: z.string().nullable(),
+      requestedFrom: z.iso.date().nullable(),
+      historicalReady: z.boolean().nullable(),
+      initialReady: z.boolean().nullable(),
+      lastSyncedAt: z.string().nullable(),
+      connectionStatus: z.string(),
+    }),
+  ),
+});
+
+export function classifyHistoryCoverage(value: unknown, range?: ResolvedRange) {
+  const { items } = coverageItemsSchema.parse(value);
+  const status = !items.length
+    ? "no_accounts"
+    : items.some((i) => i.historicalReady === false || !i.lastSyncedAt)
+      ? "loading"
+      : items.some(
+            (i) =>
+              i.historicalReady === null ||
+              !i.requestedFrom ||
+              i.connectionStatus !== "active",
+          )
+        ? "unknown"
+        : !range
+          ? "unknown"
+          : range &&
+              items.some((i) => i.requestedFrom && range.from < i.requestedFrom)
+            ? "outside_requested_history"
+            : "within_requested_window_unverified";
+  return { status, items } as const;
+}
 const rpcAggregateResultSchema = z.object({
   rows: z.array(rpcAggregateRowSchema).max(101),
 });
@@ -86,6 +129,7 @@ export async function queryTransactions(input: {
     input.now ?? new Date(),
   );
   const effectiveQuery = buildRpcQuery(query, dateRange);
+  if (query.operation === "list") effectiveQuery.timezone = timezone;
   const fingerprint = await queryFingerprint(effectiveQuery);
   const keyset = await decodeCursor(
     query.cursor,
@@ -98,7 +142,9 @@ export async function queryTransactions(input: {
   const rpcName =
     query.operation === "cash_flow"
       ? "query_transaction_cash_flow_private"
-      : "query_transactions_private";
+      : query.operation === "list"
+        ? "query_purchases_private"
+        : "query_transactions_private";
   const request = input.supabase.rpc(rpcName, {
     p_query: effectiveQuery as Json,
     p_user_id: input.userId,
@@ -109,10 +155,31 @@ export async function queryTransactions(input: {
     ? request.abortSignal(input.signal)
     : request);
   if (error) throw new Error("Transaction query failed", { cause: error });
+  let coverageData: unknown =
+    query.operation === "list"
+      ? rpcListResultSchema.parse(data).coverage
+      : undefined;
+  if (query.operation !== "list") {
+    const coverageRequest = input.supabase.rpc("transaction_history_coverage", {
+      p_query: effectiveQuery as Json,
+      p_user_id: input.userId,
+    });
+    const coverageResult = await (input.signal
+      ? coverageRequest.abortSignal(input.signal)
+      : coverageRequest);
+    if (coverageResult.error)
+      throw new Error("Transaction coverage could not be checked");
+    coverageData = coverageResult.data;
+  }
+  const coverage = classifyHistoryCoverage(
+    coverageData ?? { items: [] },
+    dateRange,
+  );
 
   if (query.operation === "cash_flow") {
     const parsed = rpcCashFlowResultSchema.parse(data);
     return transactionQueryResultSchema.parse({
+      coverage,
       cashFlow: parsed.rows,
       page: { hasMore: false, returned: parsed.rows.length },
       summary: {
@@ -149,6 +216,7 @@ export async function queryTransactions(input: {
       timezone,
     });
     return transactionQueryResultSchema.parse({
+      coverage,
       aggregates,
       ...(calculation ? { calculation } : {}),
       page: { hasMore, returned: aggregates.length },
@@ -167,16 +235,31 @@ export async function queryTransactions(input: {
   const last = pageRows.at(-1);
   const currencies = new Set(pageRows.map((row) => row.currency));
   const records = pageRows.map((row) => ({
-    account: {
-      id: row.accountId,
-      mask: row.accountMask,
-      name: row.accountName,
-    },
+    account:
+      row.accountId && row.accountName
+        ? {
+            id: row.accountId,
+            mask: row.accountMask,
+            name: row.accountName,
+          }
+        : null,
+    source: row.source,
+    walletEvidence:
+      row.walletEventId && row.walletMatchStatus && row.walletOccurredAt
+        ? {
+            eventId: row.walletEventId,
+            matchStatus: row.walletMatchStatus,
+            occurredAt: new Date(row.walletOccurredAt).toISOString(),
+            city: row.walletCity ?? null,
+            region: row.walletRegion ?? null,
+            country: row.walletCountry ?? null,
+          }
+        : null,
     amount: row.amount,
     category: row.category,
     currency: row.currency === "UNKNOWN" ? null : row.currency,
     date: row.date,
-    datetime: row.datetime,
+    datetime: row.datetime ? new Date(row.datetime).toISOString() : null,
     direction: row.direction,
     id: row.id,
     location:
@@ -193,12 +276,19 @@ export async function queryTransactions(input: {
     pending: row.pending,
   }));
   return transactionQueryResultSchema.parse({
+    coverage,
+    walletFilter: walletFilterInfo(query.filters),
     page: {
       hasMore,
       nextCursor:
         hasMore && last
           ? await encodeCursor(
-              { id: last.id, sortValue: last.sortValue },
+              {
+                id: last.id,
+                sortValue: last.sortValue,
+                source: last.source,
+                sortTime: last.sortTime ?? `${last.date}T00:00:00Z`,
+              },
               fingerprint,
               input.cursorSecret,
             )
@@ -217,6 +307,16 @@ export async function queryTransactions(input: {
   });
 }
 
+export function walletFilterInfo(filters: TransactionQuery["filters"]) {
+  const unsupportedFilters = [
+    ...(filters.accountIds?.length ? ["accountIds" as const] : []),
+    ...(filters.categories?.length ? ["categories" as const] : []),
+    ...(filters.paymentChannels?.length ? ["paymentChannels" as const] : []),
+    ...(filters.pending !== undefined ? ["pending" as const] : []),
+  ];
+  return { included: unsupportedFilters.length === 0, unsupportedFilters };
+}
+
 function buildRpcQuery(query: TransactionQuery, dateRange?: ResolvedRange) {
   const { dateRange: _, ...filters } = query.filters;
   return {
@@ -227,6 +327,7 @@ function buildRpcQuery(query: TransactionQuery, dateRange?: ResolvedRange) {
         }
       : undefined,
     filters: { ...filters, from: dateRange?.from, to: dateRange?.to },
+    timezone: undefined as string | undefined,
     limit: query.limit,
     operation: query.operation,
     sort:
@@ -239,7 +340,13 @@ function buildRpcQuery(query: TransactionQuery, dateRange?: ResolvedRange) {
   } as {
     aggregate?: TransactionQuery["aggregate"];
     filters: Record<string, unknown>;
-    keyset?: { id: string; sortValue: string };
+    timezone?: string;
+    keyset?: {
+      id: string;
+      sortValue: string;
+      source: "bank" | "wallet";
+      sortTime: string;
+    };
     limit: number;
     operation: TransactionQuery["operation"];
     sort?: NonNullable<TransactionQuery["sort"]>;
@@ -334,7 +441,12 @@ function daysBetween(from: string, to: string) {
 }
 
 async function encodeCursor(
-  keyset: { id: string; sortValue: string },
+  keyset: {
+    id: string;
+    sortValue: string;
+    source: "bank" | "wallet";
+    sortTime: string;
+  },
   fingerprint: string,
   secret: string,
 ) {
@@ -365,6 +477,8 @@ async function decodeCursor(
         fingerprint: z.string(),
         id: z.uuid(),
         sortValue: z.string().max(100),
+        source: z.enum(["bank", "wallet"]),
+        sortTime: z.iso.datetime({ offset: true }),
       })
       .parse(JSON.parse(Buffer.from(payload, "base64url").toString("utf8")));
     if (value.fingerprint !== fingerprint) throw new Error();
@@ -375,7 +489,12 @@ async function decodeCursor(
       throw new Error();
     if (sort.field === "amount" && !/^\d+(?:\.\d+)?$/.test(value.sortValue))
       throw new Error();
-    return { id: value.id, sortValue: value.sortValue };
+    return {
+      id: value.id,
+      sortValue: value.sortValue,
+      source: value.source,
+      sortTime: value.sortTime,
+    };
   } catch {
     throw new Error("Invalid transaction cursor");
   }
