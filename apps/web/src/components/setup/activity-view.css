@@ -1,0 +1,118 @@
+.activity-list {
+  display: grid;
+  gap: 12px;
+  padding: 0 0 30px;
+}
+.activity-live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #526e64;
+  font-size: 13px;
+  font-weight: 600;
+  margin: 4px 2px 2px;
+}
+.activity-live > span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #77a68c;
+}
+.activity-live small {
+  margin-left: auto;
+  color: #87948f;
+  font-weight: 400;
+}
+.activity-card {
+  padding: 18px;
+  background: #fffdf8;
+  border: 1px solid #e8e9df;
+  border-radius: 18px;
+  text-align: left;
+}
+.activity-card-header {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  color: #334c45;
+}
+.activity-card-header small {
+  display: block;
+  margin-top: 4px;
+  color: #89958f;
+  font-size: 12px;
+}
+.activity-steps {
+  margin: 17px 0 0 4px;
+  padding: 0 0 0 17px;
+  border-left: 1px solid #dce8df;
+  list-style: none;
+  color: #65756e;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.activity-steps li {
+  position: relative;
+  margin: 0 0 10px;
+}
+.activity-steps li:last-child {
+  margin-bottom: 0;
+}
+.activity-steps li::before {
+  content: "";
+  position: absolute;
+  top: 0.45em;
+  left: -21px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #8eb3a0;
+}
+.activity-summary,
+.activity-evidence,
+.activity-empty {
+  color: #677872;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.activity-more {
+  border: 0;
+  background: transparent;
+  color: #466c5d;
+  padding: 12px;
+  cursor: pointer;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .activity-card {
+    animation: activity-arrive 240ms ease-out both;
+  }
+  @keyframes activity-arrive {
+    from {
+      opacity: 0;
+      transform: translateY(5px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+.activity-summary {
+  margin: 16px 0 0;
+}
+.activity-evidence {
+  margin-top: 12px;
+}
+.activity-evidence summary {
+  cursor: pointer;
+  color: #466c5d;
+}
+.activity-evidence ul {
+  padding-left: 18px;
+}
+.activity-evidence li {
+  margin-top: 7px;
+}
+.activity-empty {
+  padding: 16px 0;
+}

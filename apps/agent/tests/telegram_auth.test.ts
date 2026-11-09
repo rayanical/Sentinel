@@ -47,6 +47,34 @@ describe("native Telegram identity", () => {
     expect(result?.auth.principalId).toBe(userId);
   });
 
+  test("refreshes Telegram profile details from a linked user's message", async () => {
+    process.env.SUPABASE_URL = "https://supabase.example";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "test";
+    let updated: unknown;
+    globalThis.fetch = async (_input, init) => {
+      if (init?.method === "PATCH") {
+        updated = JSON.parse(String(init.body));
+        return new Response(null, { status: 204 });
+      }
+      return Response.json([
+        {
+          user_id: userId,
+          telegram_user_id: 42,
+          first_name: "Old",
+          last_name: null,
+          username: null,
+        },
+      ]);
+    };
+    const incoming = message("hello");
+    incoming.from = { id: "42", isBot: false, firstName: "New" };
+
+    const result = await resolveTelegramMessage(incoming, async () => {});
+
+    expect(getAuthenticatedUserId(result?.auth)).toBe(userId);
+    expect(updated).toMatchObject({ first_name: "New" });
+  });
+
   test("claims an explicit setup code and confirms the link", async () => {
     process.env.SUPABASE_URL = "https://supabase.example";
     process.env.SUPABASE_SERVICE_ROLE_KEY = "test";

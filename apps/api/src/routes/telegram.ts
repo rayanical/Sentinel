@@ -1,12 +1,35 @@
 import { createHash, randomInt } from "node:crypto";
+import { parseServerEnv } from "@sentinel/config";
 import type { Json, TablesInsert } from "@sentinel/db";
 import { Hono } from "hono";
+import { z } from "zod";
 import { createSupabaseServiceClient } from "../lib/supabase";
 import type { ApiEnv } from "../types";
 
 const LINK_CODE_LENGTH = 6;
 const LINK_CODE_TTL_MINUTES = 15;
 const LINK_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const PROFILE_CACHE_MS = 30_000;
+const PROFILE_CACHE_LIMIT = 500;
+const telegramChatSchema = z.object({
+  ok: z.literal(true),
+  result: z.object({
+    id: z.number().int(),
+    type: z.literal("private"),
+    first_name: z.string().optional(),
+    last_name: z.string().optional(),
+    username: z.string().optional(),
+  }),
+});
+type TelegramProfile = {
+  firstName: string | null;
+  lastName: string | null;
+  username: string | null;
+};
+const profileCache = new Map<
+  string,
+  { expiresAt: number; profile: TelegramProfile }
+>();
 type SupabaseServiceClient = ReturnType<typeof createSupabaseServiceClient>;
 
 export const telegramApiRoutes = new Hono<ApiEnv>()
@@ -46,14 +69,64 @@ export const telegramApiRoutes = new Hono<ApiEnv>()
       .is("revoked_at", null)
       .maybeSingle();
     if (error) throw error;
-    return c.json({
-      connected: data?.telegram_chat_id != null,
+    const stored = {
       firstName: data?.first_name ?? null,
       lastName: data?.last_name ?? null,
-      linkedAt: data?.linked_at ?? null,
       username: data?.username ?? null,
+    };
+    const profile =
+      data?.telegram_chat_id != null
+        ? ((await getTelegramProfile(c.get("userId"), data.telegram_chat_id)) ??
+          stored)
+        : stored;
+    return c.json({
+      connected: data?.telegram_chat_id != null,
+      ...profile,
+      linkedAt: data?.linked_at ?? null,
     });
   });
+
+async function getTelegramProfile(
+  userId: string,
+  chatId: number,
+): Promise<TelegramProfile | null> {
+  const token = parseServerEnv(process.env).TELEGRAM_BOT_TOKEN;
+  if (!token) return null;
+  const key = `${userId}:${chatId}`;
+  const cached = profileCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) return cached.profile;
+  try {
+    const response = await fetch(
+      `https://api.telegram.org/bot${token}/getChat`,
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: chatId }),
+        signal: AbortSignal.timeout(3000),
+      },
+    );
+    if (!response.ok) return null;
+    const parsed = telegramChatSchema.safeParse(await response.json());
+    if (!parsed.success || parsed.data.result.id !== chatId) return null;
+    const chat = parsed.data.result;
+    const profile = {
+      firstName: chat.first_name ?? null,
+      lastName: chat.last_name ?? null,
+      username: chat.username ?? null,
+    };
+    if (profileCache.size >= PROFILE_CACHE_LIMIT) {
+      const oldest = profileCache.keys().next().value;
+      if (oldest !== undefined) profileCache.delete(oldest);
+    }
+    profileCache.set(key, {
+      expiresAt: Date.now() + PROFILE_CACHE_MS,
+      profile,
+    });
+    return profile;
+  } catch {
+    return null;
+  }
+}
 
 function generateLinkCode() {
   let code = "";

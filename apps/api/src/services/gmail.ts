@@ -224,6 +224,7 @@ export function projectGmailMessage(value: unknown): GmailMessage | null {
         source.internal_date ??
         messageHeaders.get("date"),
     ),
+    headerDate: messageDate(messageHeaders.get("date")),
     labels: strings(source.labelIds ?? source.label_ids ?? source.labels),
     body: messageBody(source, payload),
     attachments: [

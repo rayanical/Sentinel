@@ -89,6 +89,15 @@ describe("wallet transaction reconciliation", () => {
     ).toBe(false);
   });
 
+  test("does not auto-verify a placeholder midnight authorization", () => {
+    const midnightWallet = { ...wallet, occurredAt: "2026-07-11T00:02:00Z" };
+    expect(
+      isTrustworthyWalletMatch(midnightWallet, "transaction-1", [
+        candidate({ authorizedDatetime: "2026-07-11T00:00:00Z" }),
+      ]),
+    ).toBe(false);
+  });
+
   test("requires authorization within 15 minutes on either side", () => {
     for (const [authorizedDatetime, expected] of [
       ["2026-07-11T17:55:00.000Z", true],

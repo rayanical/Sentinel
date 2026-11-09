@@ -6,6 +6,24 @@ import type {
 } from "eve/channels/telegram";
 import { serviceClient } from "./telegram_auth";
 
+export async function showPendingDraftApproval(
+  userId: string,
+  chatId: string,
+  telegram: TelegramHandle,
+) {
+  const { data, error } = await serviceClient()
+    .from("gmail_send_approvals")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("status", "pending")
+    .is("chat_id", null)
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (error) throw error;
+  if (data) await showDraftApproval(userId, chatId, data.id, telegram);
+}
+
 export async function showDraftApproval(
   userId: string,
   chatId: string,

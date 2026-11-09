@@ -3,6 +3,7 @@ import type { PlaidApi } from "plaid";
 import { createPlaidClient } from "../lib/plaid";
 import { createSupabaseServiceClient } from "../lib/supabase";
 import {
+  getPlaidErrorCode,
   PlaidSyncBusyError,
   type PlaidSyncResult,
   syncPlaidItem,
@@ -133,7 +134,7 @@ export async function getUserPlaidItem(
 ) {
   const { data, error } = await supabase
     .from("plaid_items")
-    .select("id, plaid_item_id, sync_cursor, user_id")
+    .select("id, plaid_item_id, status, sync_cursor, user_id")
     .eq("id", input.itemId)
     .eq("user_id", input.userId)
     .maybeSingle();
@@ -143,6 +144,60 @@ export async function getUserPlaidItem(
   }
 
   return data;
+}
+
+export async function disconnectPlaidItem(input: {
+  itemId: string;
+  plaid?: Pick<PlaidApi, "itemRemove">;
+  supabase?: SupabaseServiceClient;
+  userId: string;
+}) {
+  const supabase = input.supabase ?? createSupabaseServiceClient();
+  const item = await getUserPlaidItem(supabase, input);
+  if (!item) return null;
+
+  const { data: secret, error: secretError } = await supabase
+    .from("plaid_item_secrets")
+    .select("access_token")
+    .eq("plaid_item_id", item.id)
+    .maybeSingle();
+  if (secretError) throw secretError;
+  if (!secret) {
+    if (item.status === "revoked") return { itemId: item.id };
+    throw new Error("Plaid item access token is missing.");
+  }
+
+  let requestId: string | null = null;
+  try {
+    const response = await (input.plaid ?? createPlaidClient()).itemRemove({
+      access_token: secret.access_token,
+    });
+    requestId = response.data.request_id;
+  } catch (error) {
+    // Plaid reports this when the item was already removed, including on retry.
+    if (getPlaidErrorCode(error) !== "ITEM_NOT_FOUND") throw error;
+  }
+
+  await updatePlaidItem(supabase, item.id, {
+    item_error_at: null,
+    item_error_code: null,
+    item_error_message: null,
+    needs_update: false,
+    status: "revoked",
+  });
+  await writeAuditLog(supabase, {
+    action: "plaid.item.disconnected",
+    entity_id: item.id,
+    entity_type: "plaid_item",
+    metadata: toJson({ requestId }),
+    user_id: input.userId,
+  });
+  const { error: deleteError } = await supabase
+    .from("plaid_item_secrets")
+    .delete()
+    .eq("plaid_item_id", item.id);
+  if (deleteError) throw deleteError;
+  return { itemId: item.id };
 }
 
 export async function getPlaidAccessToken(

@@ -1,10 +1,7 @@
-import { jwtVerify, SignJWT } from "jose";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 
-const issuer = "sentinel-api";
-const audience = "sentinel-gmail-draft-recipient";
 const lifetimeSeconds = 15 * 60;
-const encoder = new TextEncoder();
 
 const claimsSchema = z
   .object({
@@ -17,8 +14,29 @@ const claimsSchema = z
 
 type Claims = z.infer<typeof claimsSchema>;
 
-function keyFromSecret(secret: string) {
-  return encoder.encode(`${secret}:sentinel-support-recipient-v1`);
+function signature(
+  secret: string,
+  scope: {
+    userId: string;
+    investigationId: string;
+    purpose: "refund_request" | "bank_dispute";
+  },
+  email: string,
+  expires: string,
+) {
+  return createHmac("sha256", secret)
+    .update(
+      JSON.stringify([
+        "sentinel-support-recipient-v3",
+        scope.userId,
+        scope.investigationId,
+        scope.purpose,
+        email,
+        expires,
+      ]),
+    )
+    .digest()
+    .subarray(0, 16);
 }
 
 export async function signSupportRecipientEvidence(input: {
@@ -29,14 +47,14 @@ export async function signSupportRecipientEvidence(input: {
 }) {
   const claims = claimsSchema.parse(input.claims);
   const nowSeconds = Math.floor((input.now ?? new Date()).getTime() / 1_000);
-  return new SignJWT(claims)
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuer(issuer)
-    .setAudience(audience)
-    .setSubject(input.userId)
-    .setIssuedAt(nowSeconds)
-    .setExpirationTime(nowSeconds + lifetimeSeconds)
-    .sign(keyFromSecret(input.secret));
+  const expires = (nowSeconds + lifetimeSeconds).toString(36);
+  const email = Buffer.from(claims.email).toString("base64url");
+  const scope = {
+    userId: input.userId,
+    investigationId: claims.investigationId,
+    purpose: claims.purpose,
+  };
+  return `${email}.${expires}.${signature(input.secret, scope, claims.email, expires).toString("base64url")}`;
 }
 
 export async function verifySupportRecipientEvidence(input: {
@@ -50,28 +68,34 @@ export async function verifySupportRecipientEvidence(input: {
   now?: Date;
 }) {
   try {
-    const { payload } = await jwtVerify(
-      input.token,
-      keyFromSecret(input.secret),
-      {
-        audience,
-        currentDate: input.now,
-        issuer,
-      },
-    );
-    const claims = claimsSchema.parse({
-      email: payload.email,
-      investigationId: payload.investigationId,
-      purpose: payload.purpose,
-      sourceUrl: payload.sourceUrl,
-    });
+    const parts = input.token.replace(/\s+/g, "").split(".");
+    if (parts.length !== 3) return null;
+    const [encodedEmail, expires, encodedSignature] = parts;
     if (
-      payload.sub !== input.expected.userId ||
-      claims.investigationId !== input.expected.investigationId ||
-      claims.purpose !== input.expected.purpose
+      !encodedEmail ||
+      !expires ||
+      !encodedSignature ||
+      !/^[a-z0-9]+$/.test(expires)
     )
       return null;
-    return claims;
+    const email = z
+      .email()
+      .parse(Buffer.from(encodedEmail, "base64url").toString("utf8"));
+    if (Buffer.from(email).toString("base64url") !== encodedEmail) return null;
+    if (
+      Number.parseInt(expires, 36) <=
+      Math.floor((input.now ?? new Date()).getTime() / 1000)
+    )
+      return null;
+    const provided = Buffer.from(encodedSignature, "base64url");
+    const expected = signature(input.secret, input.expected, email, expires);
+    if (
+      provided.length !== expected.length ||
+      provided.toString("base64url") !== encodedSignature ||
+      !timingSafeEqual(provided, expected)
+    )
+      return null;
+    return { email };
   } catch {
     return null;
   }

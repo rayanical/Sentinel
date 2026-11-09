@@ -49,6 +49,22 @@ export function isWalletSecretValid(
   });
 }
 
+export function isDemoWalletSecretValid(
+  secret: string,
+  installation: { demo_secret_hash?: string | null },
+) {
+  const env = parseServerEnv(process.env);
+  if (
+    !env.DEMO_TRANSACTIONS_ENABLED ||
+    env.PLAID_ENV !== "sandbox" ||
+    !installation.demo_secret_hash
+  )
+    return false;
+  const supplied = Buffer.from(hashWalletSecret(secret));
+  const stored = Buffer.from(installation.demo_secret_hash);
+  return stored.length === supplied.length && timingSafeEqual(stored, supplied);
+}
+
 export function walletPublicConfig() {
   const env = parseServerEnv(process.env);
   return {
@@ -120,7 +136,13 @@ export async function ingestWalletEvent(input: {
         longitude: normalized.longitude,
         merchant: normalized.merchant,
         neighborhood: resolvedLocation?.neighborhood ?? null,
-        metadata: { sourceKeys: Object.keys(input.payload).sort() } as Json,
+        metadata: {
+          sourceKeys: Object.keys(input.payload).sort(),
+          ...(input.payload.simulatorOrigin === "sites" &&
+          isDemoWalletSecretValid(input.secret, installation)
+            ? { simulatorOrigin: "sites" }
+            : {}),
+        } as Json,
         network_ip: normalized.ip,
         network_ssid: normalized.ssid,
         occurred_at: normalized.occurredAt,

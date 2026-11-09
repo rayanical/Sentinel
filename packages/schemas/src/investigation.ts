@@ -101,11 +101,14 @@ export const investigationTransactionSchema = z
       .datetime({ offset: true })
       .nullable()
       .describe(
-        "Authorization instant when supplied by Plaid; use this for precise purchase-time comparisons.",
+        "Recorded authorization instant; use this for precise purchase-time comparisons.",
       ),
     pending: z.boolean(),
     category: z.array(z.string()),
     paymentChannel: z.string().nullable(),
+    baselineTiming: z
+      .enum(["after_connection", "same_day_uncertain"])
+      .optional(),
     simulatedContext: z
       .literal(true)
       .optional()

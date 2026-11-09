@@ -1,6 +1,7 @@
 import type { Json } from "@sentinel/db";
 import { chunks } from "../lib/chunks";
 import type { createSupabaseServiceClient } from "../lib/supabase";
+import { isPreciseAuthorizationTime } from "./plaid-baseline";
 
 type Supabase = ReturnType<typeof createSupabaseServiceClient>;
 const WINDOW_MS = 30 * 60 * 1_000;
@@ -242,7 +243,7 @@ export function isTrustworthyWalletMatch(
   const { match } = decision;
   return (
     match.candidate.id === transactionId &&
-    match.candidate.authorizedDatetime !== null &&
+    isPreciseAuthorizationTime(match.candidate.authorizedDatetime) &&
     (match.reasons.includes("time_within_2m") ||
       match.reasons.includes("time_within_15m")) &&
     match.amountDifference === 0 &&
@@ -344,7 +345,7 @@ async function walletEventsNearTransaction(
   return data.map((event) => event.id);
 }
 
-function merchantScore(left: string | null, right: string | null) {
+export function merchantScore(left: string | null, right: string | null) {
   const a = normalizeMerchant(left);
   const b = normalizeMerchant(right);
   if (!a || !b) return null;

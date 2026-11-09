@@ -676,18 +676,14 @@ body {
   object-fit: cover;
   object-position: center;
   mix-blend-mode: multiply;
-  -webkit-mask-image: linear-gradient(
-    transparent 0%,
-    #000 14%,
-    #000 75%,
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    transparent 0%,
-    #000 14%,
-    #000 75%,
-    transparent 100%
-  );
+  -webkit-mask-image:
+    linear-gradient(transparent, #000 14%, #000 75%, transparent),
+    linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  -webkit-mask-composite: source-in;
+  mask-image:
+    linear-gradient(transparent, #000 14%, #000 75%, transparent),
+    linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent);
+  mask-composite: intersect;
 }
 .home-content {
   flex: 1;
@@ -728,9 +724,6 @@ body {
   color: #596b68;
   background: #fbf8f1;
   box-shadow: 0 3px 8px #50452d0c;
-}
-.action-tile:last-child {
-  grid-column: 2 / 6;
 }
 .action-tile:hover {
   background: #f4f0e7;
@@ -848,7 +841,7 @@ body {
     padding: 12px 8px;
   }
 }
-.home-actions .action-tile:nth-child(n + 3) {
+.home-actions .action-tile {
   grid-column: span 2;
 }
 .panel-page {
@@ -859,6 +852,47 @@ body {
 }
 .panel-page::backdrop {
   background: #172321b3;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .action-tile,
+  .home-profile {
+    transition:
+      transform 180ms ease-out,
+      background-color 180ms ease-out,
+      border-color 180ms ease-out;
+  }
+  .action-tile:hover,
+  .home-profile:hover {
+    transform: translateY(-2px);
+  }
+  .action-tile:active,
+  .home-profile:active {
+    transform: translateY(0) scale(0.98);
+  }
+  .panel-page[open] {
+    animation: panel-enter 260ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+  .panel-page[open]::backdrop {
+    animation: backdrop-enter 220ms ease-out both;
+  }
+  @keyframes panel-enter {
+    from {
+      opacity: 0;
+      transform: translateY(18px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+  @keyframes backdrop-enter {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
 }
 @media (max-width: 699px) {
   .panel-page {

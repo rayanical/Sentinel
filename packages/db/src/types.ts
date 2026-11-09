@@ -9,6 +9,32 @@ export type Json =
 export type Database = {
   public: {
     Tables: {
+      plaid_baseline_candidates: {
+        Row: {
+          user_id: string;
+          plaid_item_id: string;
+          plaid_transaction_id: string;
+          lineage_key: string;
+          fingerprint: string;
+          change_type: string;
+          timing: string;
+          created_at: string;
+        };
+        Insert: {
+          user_id: string;
+          plaid_item_id: string;
+          plaid_transaction_id: string;
+          lineage_key: string;
+          fingerprint: string;
+          change_type: string;
+          timing: string;
+          created_at?: string;
+        };
+        Update: Partial<
+          Database["public"]["Tables"]["plaid_baseline_candidates"]["Insert"]
+        >;
+        Relationships: [];
+      };
       demo_transaction_context: {
         Row: {
           marker: string;
@@ -19,6 +45,7 @@ export type Database = {
           region: string | null;
           country: string | null;
           payment_channel: string | null;
+          merchant_website: string | null;
           created_at: string;
         };
         Insert: {
@@ -30,6 +57,7 @@ export type Database = {
           region?: string | null;
           country?: string | null;
           payment_channel?: string | null;
+          merchant_website?: string | null;
           created_at?: string;
         };
         Update: {
@@ -41,6 +69,7 @@ export type Database = {
           region?: string | null;
           country?: string | null;
           payment_channel?: string | null;
+          merchant_website?: string | null;
           created_at?: string;
         };
         Relationships: [];
@@ -534,6 +563,7 @@ export type Database = {
       };
       plaid_items: {
         Row: {
+          history_baseline_completed_at: string | null;
           history_requested_days: number | null;
           created_at: string;
           id: string;
@@ -555,6 +585,7 @@ export type Database = {
           user_id: string;
         };
         Insert: {
+          history_baseline_completed_at?: string | null;
           history_requested_days?: number | null;
           created_at?: string;
           id?: string;
@@ -576,6 +607,7 @@ export type Database = {
           user_id: string;
         };
         Update: {
+          history_baseline_completed_at?: string | null;
           history_requested_days?: number | null;
           created_at?: string;
           id?: string;

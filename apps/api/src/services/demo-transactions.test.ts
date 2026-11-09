@@ -3,7 +3,11 @@ import {
   createDemoTransaction,
   DemoTransactionError,
 } from "./demo-transactions";
-import { hashWalletSecret, isWalletSecretValid } from "./wallet-telemetry";
+import {
+  hashWalletSecret,
+  isDemoWalletSecretValid,
+  isWalletSecretValid,
+} from "./wallet-telemetry";
 
 test("the separate simulator credential works only in enabled Sandbox mode", () => {
   const before = { ...process.env };
@@ -16,8 +20,11 @@ test("the separate simulator credential works only in enabled Sandbox mode", () 
     process.env.DEMO_TRANSACTIONS_ENABLED = "true";
     expect(isWalletSecretValid("shortcut", installation)).toBe(true);
     expect(isWalletSecretValid("simulator", installation)).toBe(true);
+    expect(isDemoWalletSecretValid("simulator", installation)).toBe(true);
+    expect(isDemoWalletSecretValid("shortcut", installation)).toBe(false);
     process.env.PLAID_ENV = "production";
     expect(isWalletSecretValid("simulator", installation)).toBe(false);
+    expect(isDemoWalletSecretValid("simulator", installation)).toBe(false);
     expect(isWalletSecretValid("shortcut", installation)).toBe(true);
   } finally {
     for (const key of ["DEMO_TRANSACTIONS_ENABLED", "PLAID_ENV"]) {

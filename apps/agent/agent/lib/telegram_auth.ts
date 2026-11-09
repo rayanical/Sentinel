@@ -213,7 +213,7 @@ export async function resolveTelegramMessage(
 
   const { data: link, error } = await supabase
     .from("telegram_links")
-    .select("user_id, telegram_user_id")
+    .select("user_id, telegram_user_id, first_name, last_name, username")
     .eq("telegram_chat_id", Number(message.chat.id))
     .is("revoked_at", null)
     .not("linked_at", "is", null)
@@ -228,6 +228,24 @@ export async function resolveTelegramMessage(
       "Send the Telegram link code from Sentinel setup to connect this chat.",
     );
     return null;
+  }
+  const profile = {
+    first_name: message.from.firstName ?? link.first_name,
+    last_name: message.from.lastName ?? null,
+    username: message.from.username ?? null,
+  };
+  if (
+    profile.first_name !== link.first_name ||
+    profile.last_name !== link.last_name ||
+    profile.username !== link.username
+  ) {
+    const { error: updateError } = await supabase
+      .from("telegram_links")
+      .update(profile)
+      .eq("user_id", link.user_id)
+      .eq("telegram_chat_id", Number(message.chat.id))
+      .is("revoked_at", null);
+    if (updateError) throw updateError;
   }
   return { auth: sentinelTelegramAuth(link.user_id) };
 }

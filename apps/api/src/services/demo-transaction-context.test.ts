@@ -14,6 +14,7 @@ test("sandbox sync attaches simulator time and place only to the owning item's m
       region: "MA",
       country: "US",
       payment_channel: "in store",
+      merchant_website: "https://www.bluebottlecoffee.com",
     };
     const q = {
       select: () => q,
@@ -68,6 +69,7 @@ test("sandbox sync attaches simulator time and place only to the owning item's m
       authorized_datetime: context.authorized_at,
       location: { city: "Boston", region: "MA", country: "US" },
       payment_channel: "in store",
+      website: "https://www.bluebottlecoffee.com",
       sentinel_demo_context: true,
     });
     expect(ordinary).not.toHaveProperty("authorized_datetime");

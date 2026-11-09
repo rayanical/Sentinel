@@ -198,6 +198,7 @@ async function prepareSupportResearch(input: {
 
   return {
     ...input.request,
+    topic: "general" as const,
     query: supportQuery(provider.name, purpose),
     ...(provider.officialDomain
       ? { searchDomains: [provider.officialDomain] }

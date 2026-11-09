@@ -30,6 +30,7 @@ export const gmailMessageSchema = z.object({
   to: z.array(z.string()),
   cc: z.array(z.string()),
   date: z.string().optional(),
+  headerDate: z.string().optional(),
   labels: z.array(z.string()),
   body: z.string(),
   attachments: z.array(gmailAttachmentSchema),

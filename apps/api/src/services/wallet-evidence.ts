@@ -1,7 +1,9 @@
 import { type WalletEvidence, walletEvidenceSchema } from "@sentinel/schemas";
 import type { createSupabaseServiceClient } from "../lib/supabase";
+import { isPreciseAuthorizationTime } from "./plaid-baseline";
 import {
   isTrustworthyWalletMatch,
+  merchantScore,
   walletCandidatesNear,
 } from "./wallet-reconciliation";
 
@@ -17,7 +19,9 @@ export async function getWalletEvidence(
 ): Promise<WalletEvidence | null> {
   const { data: transaction, error } = await supabase
     .from("transactions")
-    .select("id, authorized_datetime, datetime")
+    .select(
+      "id, amount, iso_currency_code, unofficial_currency_code, merchant_name, name, date, authorized_date, authorized_datetime, datetime",
+    )
     .eq("user_id", input.userId)
     .eq("id", input.transactionId)
     .is("removed_at", null)
@@ -56,22 +60,30 @@ export async function getWalletEvidence(
     );
   }
 
-  const time = transaction.authorized_datetime ?? transaction.datetime;
+  const dateOnly = !isPreciseAuthorizationTime(transaction.authorized_datetime);
+  const time = dateOnly
+    ? transaction.datetime
+    : transaction.authorized_datetime;
   const transactionTime = time
     ? {
         value: time,
-        basis: transaction.authorized_datetime ? "authorized" : "posted",
+        basis: dateOnly ? "posted" : "authorized",
       }
     : null;
   let nearby: Array<NonNullable<typeof exact>> = [];
-  if (time && Number.isFinite(Date.parse(time))) {
-    const center = Date.parse(time);
+  const fallbackDate = transaction.authorized_date ?? transaction.date;
+  const center =
+    time && !dateOnly
+      ? Date.parse(time)
+      : Date.parse(`${fallbackDate}T12:00:00Z`);
+  if (Number.isFinite(center)) {
+    const range = dateOnly ? 36 * 60 * 60 * 1000 : WINDOW_MS;
     const { data, error: nearbyError } = await supabase
       .from("wallet_events")
       .select(EVENT_FIELDS)
       .eq("user_id", input.userId)
-      .gte("occurred_at", new Date(center - WINDOW_MS).toISOString())
-      .lte("occurred_at", new Date(center + WINDOW_MS).toISOString())
+      .gte("occurred_at", new Date(center - range).toISOString())
+      .lte("occurred_at", new Date(center + range).toISOString())
       .order("occurred_at", { ascending: false })
       .limit(20);
     if (nearbyError) throw nearbyError;
@@ -86,7 +98,13 @@ export async function getWalletEvidence(
           },
         ]
       : []),
-    ...nearby.map((event) => ({ event, relation: "nearby" })),
+    ...nearby.map((event) => ({
+      event,
+      relation:
+        dateOnly && isPossibleDateOnlyWalletMatch({ transaction, event })
+          ? "possible_match"
+          : "nearby",
+    })),
   ].map(({ event, relation }) => ({
     eventId: event.id,
     relation,
@@ -102,4 +120,32 @@ export async function getWalletEvidence(
     transactionTime,
     observations,
   });
+}
+
+export function isPossibleDateOnlyWalletMatch(input: {
+  transaction: {
+    amount: number | string;
+    iso_currency_code: string | null;
+    unofficial_currency_code: string | null;
+    merchant_name: string | null;
+    name: string;
+  };
+  event: {
+    amount: number | string;
+    currency: string | null;
+    merchant: string | null;
+  };
+}) {
+  const currency =
+    input.transaction.iso_currency_code ??
+    input.transaction.unofficial_currency_code;
+  return (
+    currency !== null &&
+    input.event.currency === currency &&
+    Number(input.event.amount) === Math.abs(Number(input.transaction.amount)) &&
+    (merchantScore(
+      input.event.merchant,
+      input.transaction.merchant_name ?? input.transaction.name,
+    ) ?? 0) >= 0.8
+  );
 }

@@ -1,21 +1,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Activity,
   ArrowUpRight,
   Building2,
   CalendarDays,
   ChevronDown,
   Link2,
-  Mail,
   MessageCircle,
   Settings2,
   Wallet,
   X,
 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import {
-  plaidItemsQueryOptions,
-  telegramQueryOptions,
-} from "@/lib/setup-queries";
+import { useEffect, useRef, useState } from "react";
+import { telegramQueryOptions } from "@/lib/setup-queries";
+import { ActivityView } from "./activity-view";
 import { BankSettings } from "./bank-settings";
 import { GoogleIntegrations } from "./google-integrations";
 import { TelegramSettings } from "./telegram-settings";
@@ -25,6 +23,7 @@ import { WalletTelemetrySettings } from "./wallet-telemetry-settings";
 
 type View =
   | "home"
+  | "activity"
   | "connections"
   | "bank"
   | "wallet"
@@ -51,16 +50,9 @@ export function SetupDashboard({
     if (view !== "home") dialogRef.current?.showModal();
   }, [view]);
   const queryClient = useQueryClient();
-  const bank = useQuery(
-    plaidItemsQueryOptions(session.user.id, session.access_token),
-  );
   const telegram = useQuery(
     telegramQueryOptions(session.user.id, session.access_token),
   );
-  const bankConnected =
-    bank.data?.items.some(
-      (item) => item.status === "active" && !item.needsUpdate,
-    ) ?? false;
   const telegramConnected = telegram.data?.connected ?? false;
   const name = telegram.data?.firstName?.trim();
 
@@ -70,11 +62,17 @@ export function SetupDashboard({
   }
 
   const title =
-    view === "connections" || view === "bank" || view === "wallet"
+    view === "connections"
       ? "Connections"
-      : view === "telegram"
-        ? "Telegram"
-        : "Settings";
+      : view === "bank"
+        ? "Bank"
+        : view === "wallet"
+          ? "Wallet"
+          : view === "activity"
+            ? "Activity"
+            : view === "telegram"
+              ? "Telegram"
+              : "Settings";
   const panel =
     view !== "home" ? (
       <dialog
@@ -95,48 +93,30 @@ export function SetupDashboard({
           <h1 id="panel-title">{title}</h1>
           <span aria-hidden="true" />
         </div>
-        {view === "connections" || view === "bank" || view === "wallet" ? (
+        {view === "activity" ? (
+          <div className="panel-body">
+            <ActivityView
+              token={session.access_token}
+              userId={session.user.id}
+            />
+          </div>
+        ) : view === "connections" ? (
           <div className="panel-body">
             <p className="panel-intro">
-              Connect the accounts that help Sentinel understand what’s going
-              on.
+              Connect Gmail and Calendar so Sentinel can find useful context for
+              your transactions.
             </p>
-            <div className="connection-list">
-              <ConnectionCard
-                icon={<Building2 size={19} />}
-                title="Bank accounts"
-                defaultOpen={view === "bank"}
-                description="Transactions and account activity"
-                status={
-                  bank.isPending
-                    ? "Checking"
-                    : bank.isError
-                      ? "Unavailable"
-                      : bankConnected
-                        ? "Connected"
-                        : "Connect"
-                }
-              >
-                <BankSettings session={session} />
-              </ConnectionCard>
-              <ConnectionCard
-                icon={<Mail size={19} />}
-                title="Gmail & Calendar"
-                description="Receipts, travel and plans"
-                status="Manage"
-              >
-                <GoogleIntegrations session={session} />
-              </ConnectionCard>
-              <ConnectionCard
-                icon={<Wallet size={19} />}
-                title="Apple Wallet"
-                defaultOpen={view === "wallet"}
-                description="Add context from your phone"
-                status="Optional"
-              >
-                <WalletTelemetrySettings session={session} />
-              </ConnectionCard>
-            </div>
+            <GoogleIntegrations session={session} />
+          </div>
+        ) : view === "bank" ? (
+          <div className="panel-body">
+            <p className="panel-intro">Manage your connected bank accounts.</p>
+            <BankSettings session={session} />
+          </div>
+        ) : view === "wallet" ? (
+          <div className="panel-body">
+            <p className="panel-intro">Add context from Apple Wallet.</p>
+            <WalletTelemetrySettings session={session} />
           </div>
         ) : view === "telegram" ? (
           <div className="panel-body">
@@ -200,6 +180,14 @@ export function SetupDashboard({
           <button
             className="action-tile"
             type="button"
+            onClick={() => setView("activity")}
+          >
+            <Activity size={22} />
+            <span>Activity</span>
+          </button>
+          <button
+            className="action-tile"
+            type="button"
             onClick={() => setView("connections")}
           >
             <Link2 size={22} />
@@ -241,36 +229,5 @@ export function SetupDashboard({
       </div>
       {panel}
     </main>
-  );
-}
-
-function ConnectionCard({
-  icon,
-  title,
-  description,
-  status,
-  children,
-  defaultOpen = false,
-}: Readonly<{
-  defaultOpen?: boolean;
-  icon: ReactNode;
-  title: string;
-  description: string;
-  status: string;
-  children: ReactNode;
-}>) {
-  return (
-    <details className="connection-card" open={defaultOpen || undefined}>
-      <summary>
-        <span className="connection-icon">{icon}</span>
-        <span className="connection-copy">
-          <strong>{title}</strong>
-          <small>{description}</small>
-        </span>
-        <span className="connection-status">{status}</span>
-        <ChevronDown className="connection-chevron" size={17} />
-      </summary>
-      <div className="connection-content">{children}</div>
-    </details>
   );
 }

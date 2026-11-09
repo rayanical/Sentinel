@@ -7,6 +7,7 @@ import { createPlaidClient } from "../lib/plaid";
 import { createSupabaseServiceClient } from "../lib/supabase";
 import {
   confirmPlaidItemRecovery,
+  disconnectPlaidItem,
   ensureProfile,
   exchangePlaidPublicToken,
   getPlaidAccessToken,
@@ -20,6 +21,7 @@ import {
   syncPlaidItem,
 } from "../services/plaid-transaction-sync";
 import { retryUserPlaidWebhookEvent } from "../services/plaid-webhooks";
+import { retryUserProactiveBatch } from "../services/proactive-investigations";
 import type { ApiEnv } from "../types";
 
 const exchangePublicTokenSchema = z.object({
@@ -37,6 +39,18 @@ const syncRequestSchema = itemRequestSchema.partial().default({});
 const eventIdSchema = z.string().uuid();
 
 export const plaidRoutes = new Hono<ApiEnv>()
+  .delete("/items/:itemId", async (c) => {
+    const itemId = eventIdSchema.safeParse(c.req.param("itemId"));
+    if (!itemId.success)
+      return c.json({ error: "invalid_item_id", ok: false }, 400);
+    const result = await disconnectPlaidItem({
+      itemId: itemId.data,
+      userId: c.get("userId"),
+    });
+    if (!result)
+      return c.json({ error: "plaid_item_not_found", ok: false }, 404);
+    return c.json({ ok: true, ...result });
+  })
   .get("/items", async (c) => {
     const userId = c.get("userId");
     const supabase = createSupabaseServiceClient();
@@ -225,6 +239,18 @@ export const plaidRoutes = new Hono<ApiEnv>()
     }
 
     return c.json({ ok: true, result });
+  })
+  .post("/proactive-batches/:batchId/retry", async (c) => {
+    const batchId = eventIdSchema.safeParse(c.req.param("batchId"));
+    if (!batchId.success)
+      return c.json({ error: "invalid_batch_id", ok: false }, 400);
+    const result = await retryUserProactiveBatch({
+      batchId: batchId.data,
+      userId: c.get("userId"),
+    });
+    if (!result)
+      return c.json({ error: "batch_not_retryable", ok: false }, 404);
+    return c.json({ ok: true, result }, 202);
   });
 
 function getConfiguredWebhookUrl() {

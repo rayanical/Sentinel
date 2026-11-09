@@ -92,7 +92,20 @@ export async function processPlaidWebhookEvent(
       event.webhook_type === "TRANSACTIONS" &&
       event.webhook_code === "SYNC_UPDATES_AVAILABLE"
     ) {
-      await syncPlaidItem(item.id, { incrementalWebhook: true, supabase });
+      const payload =
+        event.payload &&
+        typeof event.payload === "object" &&
+        !Array.isArray(event.payload)
+          ? event.payload
+          : {};
+      await syncPlaidItem(item.id, {
+        incrementalWebhook: true,
+        historicalUpdateComplete:
+          typeof payload.historical_update_complete === "boolean"
+            ? payload.historical_update_complete
+            : undefined,
+        supabase,
+      });
     } else if (event.webhook_type === "ITEM") {
       await applyItemHealthEvent(supabase, item, event);
     }

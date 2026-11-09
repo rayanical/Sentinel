@@ -66,6 +66,18 @@ export function connectGoogleIntegration(
   );
 }
 
+export function getGoogleIntegrationStatus(
+  token: string,
+  provider: "gmail" | "calendar",
+) {
+  return getJson(`/v1/integrations/${provider}/status`, token).then(
+    (payload) =>
+      provider === "gmail"
+        ? connectGmailOutputSchema.parse(payload)
+        : connectGoogleCalendarOutputSchema.parse(payload),
+  );
+}
+
 export function createPlaidUpdateLinkToken(token: string, itemId: string) {
   return postJson("/v1/plaid/link-token/update", {
     body: { itemId },
@@ -96,6 +108,13 @@ export function listPlaidItems(token: string) {
   return getJson("/v1/plaid/items", token).then((payload) =>
     plaidItemsResponseSchema.parse(payload),
   );
+}
+
+export function disconnectPlaidItem(token: string, itemId: string) {
+  return requestJson(`/v1/plaid/items/${encodeURIComponent(itemId)}`, {
+    method: "DELETE",
+    token,
+  });
 }
 
 export function confirmPlaidItemRecovery(token: string, itemId: string) {
@@ -159,7 +178,7 @@ async function postJson<TResponse = unknown>(
 
 async function requestJson<TResponse = unknown>(
   path: string,
-  options: ApiOptions & { method: "PATCH" | "POST" },
+  options: ApiOptions & { method: "DELETE" | "PATCH" | "POST" },
 ) {
   const response = await fetch(`${webEnv.apiUrl}${path}`, {
     body: options.body === undefined ? undefined : JSON.stringify(options.body),

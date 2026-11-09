@@ -1,6 +1,4 @@
 import { telegramChannel } from "eve/channels/telegram";
-import { call } from "eve/events";
-import { toolResultFrom } from "eve/tools";
 import {
   recordTelegramSession,
   resolveTelegramMessage,
@@ -9,9 +7,8 @@ import {
 import {
   cancelDraftApprovals,
   handleDraftCallback,
-  showDraftApproval,
+  showPendingDraftApproval,
 } from "../lib/telegram_gmail";
-import createGmailDraft from "../tools/create_gmail_draft";
 
 export default telegramChannel({
   onMessage: async (ctx, message) => {
@@ -29,20 +26,11 @@ export default telegramChannel({
   },
   onCallbackQuery: (ctx, query) => handleDraftCallback(query, ctx.telegram),
   events: {
-    "call.settled": async (event, ctx) => {
-      const result = toolResultFrom(
-        call(ctx.view, event.data.callId),
-        createGmailDraft,
-      );
-      if (
-        result?.output.status === "created" &&
-        result.output.approvalId &&
-        ctx.channel.telegram.chatId
-      ) {
-        await showDraftApproval(
+    "turn.settled": async (_event, ctx) => {
+      if (ctx.channel.telegram.chatId) {
+        await showPendingDraftApproval(
           telegramSessionUser(ctx.session.auth.current),
           ctx.channel.telegram.chatId,
-          result.output.approvalId,
           ctx.channel.telegram,
         );
       }

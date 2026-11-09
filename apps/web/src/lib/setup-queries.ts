@@ -24,6 +24,8 @@ export function telegramQueryOptions(userId: string, accessToken: string) {
   return queryOptions({
     queryFn: () => getTelegramLinkStatus(accessToken),
     queryKey: setupQueryKeys.telegram(userId),
+    refetchInterval: 15_000,
+    refetchOnWindowFocus: "always",
   });
 }
 

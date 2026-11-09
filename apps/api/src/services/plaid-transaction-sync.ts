@@ -6,6 +6,10 @@ import { chunks } from "../lib/chunks";
 import { createPlaidClient } from "../lib/plaid";
 import { createSupabaseServiceClient } from "../lib/supabase";
 import {
+  classifyBaselineTiming,
+  historicalPullComplete,
+} from "./plaid-baseline";
+import {
   finalizeProactiveInvestigationBatch,
   proactiveDedupeKey,
   stageProactiveInvestigationBatch,
@@ -14,6 +18,7 @@ import { reconcilePlaidTransactions } from "./wallet-reconciliation";
 
 const SYNC_LOCK_SECONDS = 300;
 const MAX_PAGINATION_RESTARTS = 3;
+const BASELINE_RECOVERY_DELAY_MS = 300_000;
 
 type SupabaseServiceClient = ReturnType<typeof createSupabaseServiceClient>;
 
@@ -31,6 +36,10 @@ type PlaidAccount = {
 
 type PlaidTransaction = {
   sentinel_demo_context?: boolean;
+  sentinel_baseline_timing?:
+    | "before_connection"
+    | "after_connection"
+    | "same_day_uncertain";
   account_id: string;
   amount: number;
   authorized_date?: string | null;
@@ -74,6 +83,7 @@ type PlaidSyncPage = {
   next_cursor: string;
   removed: PlaidRemovedTransaction[];
   request_id: string;
+  transactions_update_status?: string | null;
 };
 
 export class PlaidSyncBusyError extends Error {
@@ -83,12 +93,57 @@ export class PlaidSyncBusyError extends Error {
   }
 }
 
+export async function drainPlaidBaselineSyncs(
+  input: {
+    supabase?: SupabaseServiceClient;
+    sync?: typeof syncPlaidItem;
+    now?: Date;
+  } = {},
+) {
+  const supabase = input.supabase ?? createSupabaseServiceClient();
+  const cutoff = new Date(
+    (input.now ?? new Date()).getTime() - BASELINE_RECOVERY_DELAY_MS,
+  ).toISOString();
+  const { data, error } = await supabase
+    .from("plaid_items")
+    .select("id")
+    .eq("status", "active")
+    .is("history_baseline_completed_at", null)
+    .lte("created_at", cutoff)
+    .or(
+      `transactions_last_synced_at.is.null,transactions_last_synced_at.lte.${cutoff}`,
+    )
+    .order("created_at")
+    .limit(5);
+  if (error) throw error;
+  return Promise.all(
+    data.map(async (item) => {
+      try {
+        await (input.sync ?? syncPlaidItem)(item.id, {
+          supabase,
+          incrementalWebhook: true,
+        });
+        return { itemId: item.id, status: "synced" as const };
+      } catch (error) {
+        return {
+          itemId: item.id,
+          status:
+            error instanceof PlaidSyncBusyError
+              ? ("busy" as const)
+              : ("failed" as const),
+        };
+      }
+    }),
+  );
+}
+
 export async function syncPlaidItem(
   itemId: string,
   dependencies: {
     enqueueProactiveBatch?: typeof stageProactiveInvestigationBatch;
     finalizeProactiveBatch?: typeof finalizeProactiveInvestigationBatch;
     incrementalWebhook?: boolean;
+    historicalUpdateComplete?: boolean;
     plaid?: Pick<PlaidApi, "transactionsSync">;
     supabase?: SupabaseServiceClient;
   } = {},
@@ -103,32 +158,25 @@ export async function syncPlaidItem(
   }
 
   try {
+    const { data: baseline, error: baselineError } = await supabase
+      .from("plaid_items")
+      .select("created_at, history_baseline_completed_at")
+      .eq("id", item.id)
+      .eq("user_id", item.user_id)
+      .single();
+    if (baselineError) throw baselineError;
+    const bootstrapping = !baseline.history_baseline_completed_at;
     const hadCursor = item.sync_cursor !== null;
-    const createProactiveBatch = shouldEnqueueProactiveSync(
-      hadCursor,
-      dependencies.incrementalWebhook,
-    );
+    const createProactiveBatch =
+      shouldEnqueueProactiveSync(hadCursor, dependencies.incrementalWebhook) &&
+      !bootstrapping;
     const pages: PlaidSyncPage[] = [];
     const accessToken = await getAccessToken(supabase, item.id);
     const reconciliation = await reconcilePlaidTransactionPages({
       accessToken,
       initialCursor: item.sync_cursor ?? undefined,
       persistPage: async (page) => {
-        if (createProactiveBatch) {
-          pages.push(page);
-        } else {
-          await applyDemoTransactionContext(supabase, item.id, item.user_id, [
-            page,
-          ]);
-          await persistSyncPage(supabase, {
-            accounts: page.accounts,
-            added: page.added,
-            itemId: item.id,
-            modified: page.modified,
-            removed: page.removed,
-            userId: item.user_id,
-          });
-        }
+        pages.push(page);
         await renewSyncLease(supabase, item.id, lockToken);
       },
       onPaginationRestart: () => {
@@ -137,18 +185,32 @@ export async function syncPlaidItem(
       plaid,
     });
 
-    if (createProactiveBatch) {
-      await applyDemoTransactionContext(supabase, item.id, item.user_id, pages);
-    }
-    const changedTransactions = createProactiveBatch
-      ? await collectMeaningfullyChangedOutflows(supabase, {
-          itemId: item.id,
-          pages,
-          userId: item.user_id,
-        })
-      : [];
+    await applyDemoTransactionContext(supabase, item.id, item.user_id, pages);
+    const changedTransactions =
+      createProactiveBatch || bootstrapping
+        ? await collectMeaningfullyChangedOutflows(supabase, {
+            itemId: item.id,
+            pages,
+            userId: item.user_id,
+          })
+        : [];
 
+    if (bootstrapping || createProactiveBatch)
+      await rememberBaselineObservations(supabase, {
+        itemId: item.id,
+        userId: item.user_id,
+        connectedAt: baseline.created_at,
+        pages,
+        changes: changedTransactions,
+      });
+
+    const finalTransactions = new Map(
+      pages
+        .flatMap((page) => [...page.added, ...page.modified])
+        .map((transaction) => [transaction.transaction_id, transaction]),
+    );
     let batchId: string | null = null;
+    let baselineComplete = false;
     if (createProactiveBatch) {
       const batch = await (
         dependencies.enqueueProactiveBatch ?? stageProactiveInvestigationBatch
@@ -156,7 +218,10 @@ export async function syncPlaidItem(
         plaidItemId: item.id,
         previousCursor: item.sync_cursor,
         nextCursor: reconciliation.nextCursor,
-        transactions: changedTransactions,
+        transactions: changedTransactions.filter((change) => {
+          const transaction = finalTransactions.get(change.plaidTransactionId);
+          return transaction?.sentinel_baseline_timing !== "before_connection";
+        }),
         userId: item.user_id,
         supabase,
       });
@@ -177,6 +242,47 @@ export async function syncPlaidItem(
       await renewSyncLease(supabase, item.id, lockToken);
     }
 
+    if (
+      bootstrapping &&
+      dependencies.historicalUpdateComplete === true &&
+      !historicalPullComplete(
+        reconciliation.transactionsUpdateStatus,
+        true,
+        baseline.created_at,
+      )
+    ) {
+      throw new Error(
+        "Plaid historical sync is not ready yet; retry the completion webhook",
+      );
+    }
+
+    if (
+      bootstrapping &&
+      historicalPullComplete(
+        reconciliation.transactionsUpdateStatus,
+        dependencies.historicalUpdateComplete,
+        baseline.created_at,
+      )
+    ) {
+      const candidates = await baselineCandidates(
+        supabase,
+        item.id,
+        item.user_id,
+      );
+      const batch = await (
+        dependencies.enqueueProactiveBatch ?? stageProactiveInvestigationBatch
+      )({
+        plaidItemId: item.id,
+        previousCursor: `baseline:${item.id}`,
+        nextCursor: "historical-ready",
+        transactions: candidates,
+        userId: item.user_id,
+        supabase,
+      });
+      if (batch) batchId = batch.batchId;
+      baselineComplete = true;
+    }
+
     if (batchId) {
       await (
         dependencies.finalizeProactiveBatch ??
@@ -191,6 +297,7 @@ export async function syncPlaidItem(
 
     await completeSyncLease(supabase, {
       cursor: reconciliation.nextCursor,
+      baselineComplete,
       itemId: item.id,
       lockToken,
     });
@@ -257,6 +364,8 @@ export async function applyDemoTransactionContext(
       country: context.country,
     };
     transaction.payment_channel = context.payment_channel;
+    if (context.merchant_website)
+      transaction.website = context.merchant_website;
     transaction.sentinel_demo_context = true;
   }
 }
@@ -282,6 +391,7 @@ export async function reconcilePlaidTransactionPages(input: {
     let cursor = input.initialCursor;
     let hasMore = true;
     const totals = { added: 0, modified: 0, removed: 0 };
+    let transactionsUpdateStatus: string | null = null;
 
     try {
       while (hasMore) {
@@ -291,6 +401,8 @@ export async function reconcilePlaidTransactionPages(input: {
           cursor,
         });
         const page = response.data;
+        transactionsUpdateStatus =
+          page.transactions_update_status ?? transactionsUpdateStatus;
 
         requestIds.push(page.request_id);
         await input.persistPage(page);
@@ -305,6 +417,7 @@ export async function reconcilePlaidTransactionPages(input: {
         nextCursor: cursor ?? null,
         paginationRestarts,
         requestIds,
+        transactionsUpdateStatus,
         totals,
       };
     } catch (error) {
@@ -329,6 +442,128 @@ type PlaidTransactionChange = {
   lineageKey: string;
   plaidTransactionId: string;
 };
+
+async function rememberBaselineObservations(
+  supabase: SupabaseServiceClient,
+  input: {
+    itemId: string;
+    userId: string;
+    connectedAt: string;
+    pages: PlaidSyncPage[];
+    changes: PlaidTransactionChange[];
+  },
+) {
+  const transactions = new Map<string, PlaidTransaction>();
+  for (const page of input.pages) {
+    for (const transaction of [...page.added, ...page.modified])
+      transactions.set(transaction.transaction_id, transaction);
+    for (const row of page.removed) {
+      transactions.delete(row.transaction_id);
+    }
+  }
+  const lookupIds = [
+    ...new Set([
+      ...input.changes.map((change) => change.plaidTransactionId),
+      ...[...transactions.values()].flatMap((transaction) =>
+        transaction.pending_transaction_id
+          ? [transaction.pending_transaction_id]
+          : [],
+      ),
+    ]),
+  ];
+  const prior = new Map<string, string>();
+  for (const ids of chunks(lookupIds)) {
+    const { data, error } = await supabase
+      .from("plaid_baseline_candidates")
+      .select("plaid_transaction_id,timing")
+      .eq("plaid_item_id", input.itemId)
+      .eq("user_id", input.userId)
+      .in("plaid_transaction_id", ids);
+    if (error) throw error;
+    for (const row of data) prior.set(row.plaid_transaction_id, row.timing);
+  }
+  const rows = input.changes.flatMap((change) => {
+    const transaction = transactions.get(change.plaidTransactionId);
+    if (!transaction) return [];
+    const previous =
+      prior.get(transaction.pending_transaction_id ?? "") ??
+      prior.get(transaction.transaction_id);
+    const timing =
+      previous === "before_connection"
+        ? "before_connection"
+        : classifyBaselineTiming({
+            connectedAt: input.connectedAt,
+            authorizedDatetime: transaction.authorized_datetime,
+            authorizedDate: transaction.authorized_date,
+            transactionDate: transaction.date,
+          });
+    transaction.sentinel_baseline_timing = timing;
+    return [
+      {
+        user_id: input.userId,
+        plaid_item_id: input.itemId,
+        plaid_transaction_id: change.plaidTransactionId,
+        lineage_key: change.lineageKey,
+        fingerprint: change.fingerprint,
+        change_type: change.changeType,
+        timing,
+      },
+    ];
+  });
+  for (const rowsChunk of chunks(rows)) {
+    const { error } = await supabase
+      .from("plaid_baseline_candidates")
+      .upsert(rowsChunk, { onConflict: "plaid_item_id,plaid_transaction_id" });
+    if (error) throw error;
+  }
+}
+
+async function baselineCandidates(
+  supabase: SupabaseServiceClient,
+  itemId: string,
+  userId: string,
+): Promise<PlaidTransactionChange[]> {
+  const rows: Array<{
+    plaid_transaction_id: string;
+    lineage_key: string;
+    fingerprint: string;
+    change_type: string;
+  }> = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await supabase
+      .from("plaid_baseline_candidates")
+      .select("plaid_transaction_id,lineage_key,fingerprint,change_type")
+      .eq("plaid_item_id", itemId)
+      .eq("user_id", userId)
+      .neq("timing", "before_connection")
+      .order("plaid_transaction_id")
+      .range(offset, offset + 999);
+    if (error) throw error;
+    rows.push(...data);
+    if (data.length < 1000) break;
+  }
+  const active = new Set<string>();
+  for (const ids of chunks(rows.map((row) => row.plaid_transaction_id))) {
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("plaid_transaction_id")
+      .eq("plaid_item_id", itemId)
+      .eq("user_id", userId)
+      .is("removed_at", null)
+      .in("plaid_transaction_id", ids);
+    if (error) throw error;
+    for (const row of data) active.add(row.plaid_transaction_id);
+  }
+  return rows
+    .filter((row) => active.has(row.plaid_transaction_id))
+    .map((row) => ({
+      plaidTransactionId: row.plaid_transaction_id,
+      lineageKey: row.lineage_key,
+      fingerprint: row.fingerprint,
+      changeType:
+        row.change_type === "added" ? "added" : "meaningfully_modified",
+    }));
+}
 
 export function proactiveTransactionFingerprint(input: {
   amount: number | string;
@@ -407,6 +642,27 @@ async function collectMeaningfullyChangedOutflows(
     ({ transaction }) => transaction.amount > 0,
   );
   if (events.length === 0) return [];
+  const baselinePendingIds = [
+    ...new Set(
+      events.flatMap(({ transaction }) =>
+        transaction.pending_transaction_id
+          ? [transaction.pending_transaction_id]
+          : [],
+      ),
+    ),
+  ];
+  const historicalPending = new Set<string>();
+  for (const chunk of chunks(baselinePendingIds)) {
+    const { data, error } = await supabase
+      .from("plaid_baseline_candidates")
+      .select("plaid_transaction_id")
+      .eq("user_id", input.userId)
+      .eq("plaid_item_id", input.itemId)
+      .eq("timing", "before_connection")
+      .in("plaid_transaction_id", chunk);
+    if (error) throw error;
+    for (const row of data) historicalPending.add(row.plaid_transaction_id);
+  }
   const ids = events.map(({ transaction }) => transaction.transaction_id);
   const beforeById = new Map<
     string,
@@ -429,6 +685,11 @@ async function collectMeaningfullyChangedOutflows(
 
   const changes: PlaidTransactionChange[] = [];
   for (const { transaction, changeType } of events) {
+    if (
+      transaction.pending_transaction_id &&
+      historicalPending.has(transaction.pending_transaction_id)
+    )
+      continue;
     const current = proactiveTransactionFingerprint(transaction);
     const old = beforeById.get(transaction.transaction_id);
     if (
@@ -563,7 +824,12 @@ async function acquireSyncLease(
 
 async function completeSyncLease(
   supabase: SupabaseServiceClient,
-  input: { cursor: string | null; itemId: string; lockToken: string },
+  input: {
+    cursor: string | null;
+    itemId: string;
+    lockToken: string;
+    baselineComplete?: boolean;
+  },
 ) {
   const { data, error } = await supabase
     .from("plaid_items")
@@ -572,6 +838,9 @@ async function completeSyncLease(
       sync_lock_expires_at: null,
       sync_lock_token: null,
       transactions_last_synced_at: new Date().toISOString(),
+      ...(input.baselineComplete
+        ? { history_baseline_completed_at: new Date().toISOString() }
+        : {}),
     })
     .eq("id", input.itemId)
     .eq("sync_lock_token", input.lockToken)
@@ -802,6 +1071,9 @@ function mapPlaidTransaction(
       pendingTransactionId: transaction.pending_transaction_id ?? null,
       transactionCode: transaction.transaction_code ?? null,
       website: transaction.website ?? null,
+      ...(transaction.sentinel_baseline_timing
+        ? { baselineTiming: transaction.sentinel_baseline_timing }
+        : {}),
       ...(transaction.sentinel_demo_context
         ? { simulatedTransactionContext: true }
         : {}),

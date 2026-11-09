@@ -23,6 +23,22 @@ expired processing leases are retried by later drains. An authenticated user
 can also retry an owned event with
 `POST /v1/plaid/webhook-events/:eventId/retry`.
 
+## Initial history and investigation recovery
+
+Sentinel stores the initial transaction history without treating it as a batch of
+new purchases. It waits for Plaid's historical-update completion signal before
+releasing purchases observed during setup for investigation. The processor also
+retries unfinished baselines, including when a completion webhook was missed.
+Transactions with only a date near the connection time remain uncertain; an
+agent should not alert solely because their timing or merchant is unfamiliar.
+Late-arriving history and older pending purchases that later post stay out of the
+new-purchase queue.
+
+An authenticated user can retry an owned, failed, undecided investigation batch
+with `POST /v1/plaid/proactive-batches/:batchId/retry`. Existing investigation
+records are retained. For Wallet purchases, an amount and merchant match without
+a precise authorization time is possible evidence, not automatic verification.
+
 ## Live Sandbox harness
 
 Apply the latest Supabase migrations and run the API at the public webhook URL.

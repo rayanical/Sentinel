@@ -10,6 +10,7 @@ import {
   confirmPlaidItemRecovery,
   createPlaidLinkToken,
   createPlaidUpdateLinkToken,
+  disconnectPlaidItem,
   exchangePlaidPublicToken,
   syncPlaidTransactions,
 } from "@/lib/api";
@@ -66,6 +67,11 @@ export function BankSettings({ session }: Readonly<{ session: AuthSession }>) {
   });
   const syncMutation = useMutation({
     mutationFn: () => syncPlaidTransactions(session.access_token),
+    onSuccess: invalidateItems,
+  });
+  const disconnectMutation = useMutation({
+    mutationFn: (itemId: string) =>
+      disconnectPlaidItem(session.access_token, itemId),
     onSuccess: invalidateItems,
   });
   const exchangePublicToken = exchangeMutation.mutateAsync;
@@ -174,12 +180,34 @@ export function BankSettings({ session }: Readonly<{ session: AuthSession }>) {
     }
   }
 
+  async function disconnect(itemId: string, institutionName: string | null) {
+    if (
+      !window.confirm(
+        `Disconnect ${institutionName ?? "this bank"}? New transactions will no longer sync. Earlier transactions will remain available.`,
+      )
+    ) {
+      return;
+    }
+
+    setState("loading");
+    setMessage("Disconnecting bank...");
+    try {
+      await disconnectMutation.mutateAsync(itemId);
+      setState("success");
+      setMessage("Bank disconnected. Earlier transactions remain available.");
+    } catch (error) {
+      setState("error");
+      setMessage(getErrorMessage(error));
+    }
+  }
+
   const busy =
     state === "loading" ||
     linkTokenMutation.isPending ||
     exchangeMutation.isPending ||
     recoveryMutation.isPending ||
-    syncMutation.isPending;
+    syncMutation.isPending ||
+    disconnectMutation.isPending;
 
   return (
     <>
@@ -234,35 +262,52 @@ export function BankSettings({ session }: Readonly<{ session: AuthSession }>) {
                 {item.institutionName ?? "Plaid connection"}
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
-                {item.itemErrorMessage
-                  ? item.itemErrorMessage
-                  : item.transactionsLastSyncedAt
-                    ? `Last synced ${formatDateTime(item.transactionsLastSyncedAt)}`
-                    : "Connected. Waiting for the first transaction update."}
+                {item.status === "revoked"
+                  ? "Disconnected. Earlier transactions remain available."
+                  : item.itemErrorMessage
+                    ? item.itemErrorMessage
+                    : item.transactionsLastSyncedAt
+                      ? `Last synced ${formatDateTime(item.transactionsLastSyncedAt)}`
+                      : "Connected. Waiting for the first transaction update."}
               </p>
             </div>
-            {item.needsUpdate ? (
-              <Button
-                disabled={busy}
-                onClick={() =>
-                  void startLink(
-                    item.status === "revoked"
-                      ? { mode: "connect" }
-                      : { itemId: item.id, mode: "update" },
-                  )
-                }
-                size="sm"
-                type="button"
-              >
-                {item.status === "revoked" ? "Connect again" : "Reconnect"}
-              </Button>
-            ) : (
-              <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">
-                {item.status === "error"
-                  ? "Temporarily unavailable"
-                  : "Connected"}
-              </span>
-            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {item.needsUpdate ? (
+                <Button
+                  disabled={busy}
+                  onClick={() =>
+                    void startLink(
+                      item.status === "revoked"
+                        ? { mode: "connect" }
+                        : { itemId: item.id, mode: "update" },
+                    )
+                  }
+                  size="sm"
+                  type="button"
+                >
+                  {item.status === "revoked" ? "Connect again" : "Reconnect"}
+                </Button>
+              ) : (
+                <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">
+                  {item.status === "revoked"
+                    ? "Disconnected"
+                    : item.status === "error"
+                      ? "Temporarily unavailable"
+                      : "Connected"}
+                </span>
+              )}
+              {item.status !== "revoked" ? (
+                <Button
+                  disabled={busy}
+                  onClick={() => void disconnect(item.id, item.institutionName)}
+                  size="sm"
+                  type="button"
+                  variant="secondary"
+                >
+                  Disconnect
+                </Button>
+              ) : null}
+            </div>
           </div>
         ))}
         <Status

@@ -271,7 +271,7 @@ describe("public research preparation", () => {
         mode: "investigation",
         objective: "merchant_refund_support",
         maxResults: 5,
-        topic: "general",
+        topic: "finance",
       },
       sessionId: "later-session",
       supabase: supportCaseDatabase({
@@ -283,6 +283,7 @@ describe("public research preparation", () => {
     expect(prepared).toMatchObject({
       query:
         "Example Shop official customer support refund request contact options",
+      topic: "general",
       searchDomains: ["shop.example"],
       supportEvidence: { purpose: "refund_request" },
     });

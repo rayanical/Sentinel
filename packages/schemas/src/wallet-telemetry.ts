@@ -11,6 +11,7 @@ export const walletTelemetryPayloadSchema = z
     latitude: z.unknown().optional(),
     longitude: z.unknown().optional(),
     merchant: z.unknown().optional().nullable(),
+    simulatorOrigin: z.literal("sites").optional(),
     shortcutVersion: z
       .union([z.number().int().positive(), z.string()])
       .optional(),

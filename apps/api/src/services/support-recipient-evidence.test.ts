@@ -38,8 +38,8 @@ describe("support recipient evidence", () => {
 
     expect(result).toMatchObject({
       email: "disputes@bank.example",
-      sourceUrl: "https://bank.example/support/disputes",
     });
+    expect(evidenceToken.length).toBeLessThan(200);
     await expect(
       verifySupportRecipientEvidence({
         expected: { ...scope, userId: "another-user" },
@@ -77,6 +77,28 @@ describe("support recipient evidence", () => {
         secret,
         token: evidenceToken,
         now: new Date(now.getTime() + 16 * 60_000),
+      }),
+    ).resolves.toBeNull();
+  });
+
+  test("accepts whitespace inserted in a signed token but rejects changed data", async () => {
+    const evidenceToken = await token();
+    const spaced = `${evidenceToken.slice(0, 30)} \n${evidenceToken.slice(30)}`;
+    await expect(
+      verifySupportRecipientEvidence({
+        expected: scope,
+        secret,
+        token: spaced,
+        now,
+      }),
+    ).resolves.toMatchObject({ email: "disputes@bank.example" });
+    const tampered = `${evidenceToken.slice(0, 30)}X${evidenceToken.slice(31)}`;
+    await expect(
+      verifySupportRecipientEvidence({
+        expected: scope,
+        secret,
+        token: tampered,
+        now,
       }),
     ).resolves.toBeNull();
   });

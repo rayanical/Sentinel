@@ -22,6 +22,7 @@ import {
 import { z } from "zod";
 import { chunks } from "../lib/chunks";
 import type { createSupabaseServiceClient } from "../lib/supabase";
+import { isPreciseAuthorizationTime } from "./plaid-baseline";
 import { toJson } from "./plaid-items";
 import { getWalletEvidence } from "./wallet-evidence";
 
@@ -519,13 +520,14 @@ export async function completeInvestigation(input: {
     );
   }
 
-  if (metadata.batch)
-    await assertBatchSession({
-      batchId: metadata.batch.id,
-      sessionId: input.sessionId,
-      supabase: input.supabase,
-      userId: input.userId,
-    });
+  const batch = metadata.batch
+    ? await assertBatchSession({
+        batchId: metadata.batch.id,
+        sessionId: input.sessionId,
+        supabase: input.supabase,
+        userId: input.userId,
+      })
+    : null;
   if (metadata?.evidenceRequirements?.calendar) {
     const calendarCoverage = input.completion.result.sourceCoverage.find(
       (item) => item.source === "calendar",
@@ -545,7 +547,7 @@ export async function completeInvestigation(input: {
         .contains("metadata", {
           sessionId: running.eve_session_id ?? "unknown",
         })
-        .gte("created_at", running.created_at)
+        .gte("created_at", batch?.created_at ?? running.created_at)
         .limit(1)
         .maybeSingle();
     if (calendarAuditError)
@@ -626,13 +628,14 @@ async function assertBatchSession(input: {
     throw new InvestigationError("not_found", "Investigation batch not found");
   const { data, error } = await input.supabase
     .from("proactive_investigation_batches")
-    .select("id, eve_session_state")
+    .select("id, created_at, eve_session_state")
     .eq("id", input.batchId)
     .eq("user_id", input.userId)
     .maybeSingle();
   if (error) throw new InvestigationError("database", "Batch lookup failed");
   if (!data || sessionIdFromState(data.eve_session_state) !== input.sessionId)
     throw new InvestigationError("not_found", "Investigation batch not found");
+  return data;
 }
 
 async function completeBatchCaseItem(input: {
@@ -753,15 +756,23 @@ function normalizeTransactionRow(value: unknown): InvestigationTransaction {
     postedDate: row.date,
     postedDatetime: row.datetime ?? null,
     authorizedDate: row.authorized_date ?? null,
-    authorizedDatetime: row.authorized_datetime ?? null,
+    authorizedDatetime:
+      isPreciseAuthorizationTime(row.authorized_datetime) ||
+      (typeof row.metadata === "object" &&
+        row.metadata !== null &&
+        "simulatedTransactionContext" in row.metadata &&
+        row.metadata.simulatedTransactionContext === true)
+        ? (row.authorized_datetime ?? null)
+        : null,
     pending: row.pending,
     category: safeCategories(row.category),
     paymentChannel: row.payment_channel,
     ...(typeof row.metadata === "object" &&
     row.metadata !== null &&
-    "simulatedTransactionContext" in row.metadata &&
-    row.metadata.simulatedTransactionContext === true
-      ? { simulatedContext: true as const }
+    "baselineTiming" in row.metadata &&
+    (row.metadata.baselineTiming === "after_connection" ||
+      row.metadata.baselineTiming === "same_day_uncertain")
+      ? { baselineTiming: row.metadata.baselineTiming }
       : {}),
     location: safeLocation(row.location),
   });

@@ -28,6 +28,7 @@ export async function createDemoTransaction(input: {
   region?: string;
   country?: string;
   paymentChannel?: "in store" | "online" | "other";
+  merchantWebsite?: string;
 }) {
   const env = parseServerEnv(process.env);
   if (
@@ -78,6 +79,7 @@ export async function createDemoTransaction(input: {
       region: input.region ?? null,
       country: input.country ?? null,
       payment_channel: input.paymentChannel ?? null,
+      merchant_website: input.merchantWebsite ?? null,
     });
   if (contextError) throw contextError;
   await plaid.sandboxTransactionsCreate({

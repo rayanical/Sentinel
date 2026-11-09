@@ -311,6 +311,111 @@ describe("investigation service", () => {
     ).rejects.toMatchObject({ kind: "conflict" });
   });
 
+  test("accepts Calendar researched in the batch session before the case starts", async () => {
+    const batchId = "55555555-5555-4555-8555-555555555555";
+    const batchCreated = "2026-07-01T00:00:00Z";
+    const auditTimes: unknown[] = [];
+    let updated = false;
+    const investigationQuery = {
+      select: () => investigationQuery,
+      eq: () => investigationQuery,
+      update: () => {
+        updated = true;
+        return investigationQuery;
+      },
+      maybeSingle: async () => ({
+        data: updated
+          ? { id: investigationId }
+          : {
+              id: investigationId,
+              status: "running",
+              created_at: "2026-07-01T00:05:00Z",
+              eve_session_id: "session",
+              metadata: {
+                evidenceRequirements: { calendar: true },
+                batch: {
+                  id: batchId,
+                  changeType: "added",
+                  fingerprint: "fingerprint",
+                },
+              },
+            },
+        error: null,
+      }),
+    };
+    const auditQuery = {
+      select: () => auditQuery,
+      eq: () => auditQuery,
+      in: () => auditQuery,
+      contains: () => auditQuery,
+      gte: (_key: string, value: unknown) => {
+        auditTimes.push(value);
+        return auditQuery;
+      },
+      limit: () => auditQuery,
+      maybeSingle: async () => ({
+        data: auditTimes.at(-1) === batchCreated ? { id: "audit" } : null,
+        error: null,
+      }),
+    };
+    const batchQuery = {
+      select: () => batchQuery,
+      eq: () => batchQuery,
+      maybeSingle: async () => ({
+        data: {
+          id: batchId,
+          created_at: batchCreated,
+          eve_session_state: { version: 1, sessionId: "session" },
+        },
+        error: null,
+      }),
+    };
+    const itemQuery = {
+      update: () => itemQuery,
+      eq: () => itemQuery,
+      select: () => itemQuery,
+      maybeSingle: async () => ({ data: { batch_id: batchId }, error: null }),
+    };
+    const result = {
+      assessment: "needs_user_confirmation" as const,
+      confidence: "medium" as const,
+      evidence: [
+        {
+          source: "calendar" as const,
+          signal: "concerning" as const,
+          strength: "moderate" as const,
+          fact: "A meeting was in another city.",
+          rationale: "The meeting overlaps the purchase.",
+        },
+      ],
+      sourceCoverage: coverage.map((item) =>
+        item.source === "calendar"
+          ? { ...item, status: "queried" as const }
+          : item,
+      ),
+      contradictions: [],
+      missingEvidence: [],
+      summary: "Locations differ.",
+      recommendedNextStep: "Ask the user.",
+    };
+    const output = await completeInvestigation({
+      completion: { investigationId, result },
+      sessionId: "session",
+      userId,
+      supabase: {
+        from: (table: string) =>
+          ({
+            investigations: investigationQuery,
+            audit_logs: auditQuery,
+            proactive_investigation_batches: batchQuery,
+            proactive_investigation_batch_items: itemQuery,
+          })[table],
+      } as never,
+    });
+    expect(output.status).toBe("needs_user");
+    expect(auditTimes).toEqual([batchCreated]);
+  });
+
   test("rejects an investigation that is no longer running", async () => {
     const query = {
       select: () => query,

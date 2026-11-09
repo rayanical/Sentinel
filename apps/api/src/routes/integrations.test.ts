@@ -5,6 +5,33 @@ import type { ApiEnv } from "../types";
 import { createIntegrationRoutes } from "./integrations";
 
 describe("web integration connections", () => {
+  test("checks status for the authenticated user without starting a connection", async () => {
+    const calls: string[] = [];
+    const app = new Hono<ApiEnv>();
+    app.use("*", async (c, next) => {
+      c.set("userId", "sentinel-user");
+      await next();
+    });
+    app.route(
+      "/",
+      createIntegrationRoutes({
+        status: async (userId, provider) => {
+          calls.push(`${userId}:${provider}`);
+          return { provider: "gmail", status: "connected" };
+        },
+        gmail: async () => {
+          throw new Error("must not connect");
+        },
+      }),
+    );
+    const response = await app.request("/gmail/status");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      provider: "gmail",
+      status: "connected",
+    });
+    expect(calls).toEqual(["sentinel-user:gmail"]);
+  });
   test("requires authentication at the API boundary", async () => {
     const response = await api.request("/v1/integrations/gmail/connect", {
       method: "POST",

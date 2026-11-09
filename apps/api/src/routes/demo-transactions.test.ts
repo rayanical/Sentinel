@@ -19,6 +19,7 @@ describe("demo transaction endpoint", () => {
         merchant: " Coffee Shop ",
         amount: 12.34,
         currency: "USD",
+        merchantWebsite: "https://example.com",
       }),
     });
     expect(response.status).toBe(202);
@@ -33,6 +34,7 @@ describe("demo transaction endpoint", () => {
       merchant: "Coffee Shop",
       amount: 12.34,
       currency: "USD",
+      merchantWebsite: "https://example.com",
     });
   });
 
@@ -59,6 +61,12 @@ describe("demo transaction endpoint", () => {
       { merchant: "Cafe", amount: 1.001, currency: "USD" },
       { merchant: "Cafe", amount: 1, currency: "usd" },
       { merchant: "Cafe", amount: 1, currency: "USD", userId: "other" },
+      {
+        merchant: "Cafe",
+        amount: 1,
+        currency: "USD",
+        merchantWebsite: "http://example.com",
+      },
     ])
       expect((await post(body, "Bearer secret")).status).toBe(400);
     expect(called).toBe(false);

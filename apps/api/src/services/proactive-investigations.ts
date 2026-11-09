@@ -735,6 +735,41 @@ export async function drainProactiveInvestigations(
   );
 }
 
+export async function retryUserProactiveBatch(input: {
+  batchId: string;
+  userId: string;
+  supabase?: Supabase;
+}) {
+  const supabase = input.supabase ?? createSupabaseServiceClient();
+  const { data, error } = await supabase
+    .from("proactive_investigation_batches")
+    .update({
+      status: "queued",
+      attempts: 0,
+      available_at: new Date().toISOString(),
+      failure_code: null,
+      eve_session_state: null,
+      lease_token: null,
+      lease_expires_at: null,
+    })
+    .eq("id", input.batchId)
+    .eq("user_id", input.userId)
+    .eq("status", "failed")
+    .is("notification_decision", null)
+    .select("id")
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  await audit(
+    supabase,
+    input.userId,
+    "proactive.batch.retry_requested",
+    data.id,
+    { operation: "retry" },
+  );
+  return { batchId: data.id, status: "queued" as const };
+}
+
 export async function processProactiveInvestigationBatch(
   batchId: string,
   dependencies: {
@@ -848,6 +883,7 @@ export function buildProactiveBatchAgentRequest(
     "Use one coordinated investigation workflow: first compare the whole batch and relevant shared user context, then adaptively investigate only transactions where evidence could change the assessment. Each deep investigation must call start_investigation with this batchId and exact transactionId, then complete_investigation. Persist a concise per-transaction triage finding for every item that does not need a detailed case using record_batch_triage. After all items have persisted findings, call complete_proactive_batch exactly once with either one consolidated notification decision or a suppression decision.",
     "Reason adaptively. Use prior transactions and remembered context where helpful, and choose Gmail, Calendar, public research, or additional transaction history only when they answer a concrete hypothesis. Native Eve subagents are available through the agent tool; delegate independent research only when it improves the result, never by default. Keep all writes and final notification decisions in this coordinator session.",
     "Do not treat missing receipts or unfamiliar names alone as fraud. Separate authorization timing from posting time, calibrate uncertainty, and never expose private data to public search. Do not ask permission to investigate and do not take external financial action.",
+    "A transaction with baselineTiming same_day_uncertain may predate the user's bank connection: a date alone cannot establish that it was new. Do not alert solely because its timing or merchant is unfamiliar; investigate or suppress according to the actual evidence.",
     `The canonical Sentinel user ID is ${batch.user_id}.`,
   ].join(" ");
 }

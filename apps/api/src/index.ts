@@ -3,6 +3,7 @@ import { cors } from "hono/cors";
 import { auditMiddleware } from "./middleware/audit";
 import { authMiddleware } from "./middleware/auth";
 import { rateLimitMiddleware } from "./middleware/rate-limit";
+import { activityRoutes } from "./routes/activity";
 import { agentRoutes } from "./routes/agent";
 import { demoTransactionRoutes } from "./routes/demo-transactions";
 import { healthRoutes } from "./routes/health";
@@ -27,6 +28,7 @@ import {
 } from "./routes/wallet-telemetry";
 import { drainInvestigationReminders } from "./services/investigation-reminders";
 import {
+  drainPlaidBaselineSyncs,
   getPlaidErrorCode,
   getPlaidErrorMessage,
 } from "./services/plaid-transaction-sync";
@@ -41,7 +43,7 @@ app.use(
   "/v1/*",
   cors({
     allowHeaders: ["Authorization", "Content-Type"],
-    allowMethods: ["GET", "PATCH", "POST", "OPTIONS"],
+    allowMethods: ["DELETE", "GET", "PATCH", "POST", "OPTIONS"],
     maxAge: 600,
     origin: ["http://localhost:3000", "http://127.0.0.1:3000"],
   }),
@@ -52,6 +54,7 @@ app.use("/v1/*", authMiddleware);
 app.route("/", healthRoutes);
 app.route("/v1/plaid", plaidRoutes);
 app.route("/v1/profile", profileRoutes);
+app.route("/v1/activity", activityRoutes);
 app.route("/v1/integrations", integrationRoutes);
 app.route("/v1/transactions", transactionRoutes);
 app.route("/v1/user-context", userContextRoutes);
@@ -97,6 +100,7 @@ if (import.meta.main) {
   });
   const drainTimer = setInterval(() => {
     void drainPlaidWebhookEvents()
+      .then(() => drainPlaidBaselineSyncs())
       .then(() => drainProactiveInvestigations())
       .then(() => drainInvestigationReminders())
       .catch((error) => {
